@@ -1003,7 +1003,14 @@ export const SudokuGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                   >
                     {val !== 0 ? (
                       <span
-                        className={`text-lg sm:text-2xl leading-none ${digitWeightClass}`}
+                        key={val}
+                        className={`text-lg sm:text-2xl leading-none ${digitWeightClass} ${
+                          isUserError
+                            ? 'animate-error-shake'
+                            : !isGiven
+                              ? 'animate-cell-pop'
+                              : ''
+                        }`}
                         style={{ color: digitColor }}
                       >
                         {val}

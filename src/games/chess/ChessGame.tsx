@@ -1063,7 +1063,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
 
                       {/* Check Warning Glow */}
                       {isKingCheckedSquare && (
-                        <div className="absolute inset-0 bg-red-600/75 ring-2 ring-inset ring-red-300 animate-pulse pointer-events-none" />
+                        <div className="absolute inset-0 bg-red-600/75 ring-2 ring-inset ring-red-300 shadow-[inset_0_0_16px_rgba(239,68,68,0.85)] animate-pulse pointer-events-none" />
                       )}
 
                       {/* Rank coordinate */}
@@ -1088,7 +1088,14 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
 
                       {/* Piece */}
                       {piece && (
-                        <div className="relative z-10 w-full h-full flex items-center justify-center pointer-events-none">
+                        <div
+                          key={`${piece.color}-${piece.type}`}
+                          className={`relative z-10 w-full h-full flex items-center justify-center pointer-events-none transition-transform duration-150 ${
+                            isSelected ? 'scale-110 -translate-y-0.5' : ''
+                          } ${
+                            isKingCheckedSquare ? 'animate-error-shake' : 'animate-piece-drop'
+                          }`}
+                        >
                           <ChessPieceSvg piece={piece} />
                         </div>
                       )}
@@ -1098,7 +1105,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                         <span
                           className={`absolute z-10 w-[30%] h-[30%] ${
                             theme.isPixel ? 'rounded-none' : 'rounded-full'
-                          } opacity-85 pointer-events-none`}
+                          } opacity-85 pointer-events-none animate-valid-pulse`}
                           style={{
                             backgroundColor: theme.board.accent,
                             boxShadow: '0 0 0 1.5px rgba(15, 23, 42, 0.55)',
@@ -1109,7 +1116,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                         <span
                           className={`absolute z-10 inset-[6%] ${
                             theme.isPixel ? 'rounded-none' : 'rounded-full'
-                          } border-[3.5px] sm:border-[4.5px] opacity-90 pointer-events-none`}
+                          } border-[3.5px] sm:border-[4.5px] opacity-90 pointer-events-none animate-valid-pulse`}
                           style={{
                             borderColor: theme.board.highlight,
                             boxShadow:

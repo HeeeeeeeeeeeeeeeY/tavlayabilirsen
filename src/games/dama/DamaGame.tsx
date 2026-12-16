@@ -1118,7 +1118,7 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                         <span
                           className={`absolute inset-1 ${
                             isPixel ? 'rounded-none' : 'rounded-full'
-                          } border-2 animate-pulse pointer-events-none`}
+                          } border-2 animate-valid-pulse pointer-events-none`}
                           style={{
                             borderColor: theme.board.highlight,
                             boxShadow: '0 0 0 1px rgba(0,0,0,0.45)',
@@ -1129,6 +1129,7 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                       {/* Piece */}
                       {piece && (
                         <div
+                          key={`${piece.color}-${piece.isKing ? 'K' : 'M'}`}
                           className={`relative z-10 w-[78%] h-[78%] ${
                             isPixel
                               ? 'rounded-sm border-2'
@@ -1136,6 +1137,12 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                               ? 'rounded-full border-[2.5px]'
                               : 'rounded-full border-2'
                           } flex items-center justify-center transition-transform duration-150 ${
+                            lastMove !== null &&
+                            lastMove.captured.length > 0 &&
+                            posEquals(lastMove.to, pos)
+                              ? 'animate-capture-pop'
+                              : 'animate-piece-drop'
+                          } ${
                             isSelected ? 'scale-110 -translate-y-0.5' : ''
                           }`}
                           style={{
@@ -1201,7 +1208,9 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                           className={`relative z-20 ${
                             isPixel ? 'rounded-none' : 'rounded-full'
                           } pointer-events-none transition-transform border-2 border-white ${
-                            mustCapture ? 'w-[46%] h-[46%] animate-pulse' : 'w-[34%] h-[34%]'
+                            mustCapture
+                              ? 'w-[46%] h-[46%] animate-capture-pop'
+                              : 'w-[34%] h-[34%] animate-valid-pulse'
                           }`}
                           style={{
                             backgroundColor: theme.board.accent,
@@ -1214,7 +1223,7 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                         <span
                           className={`relative z-20 w-[44%] h-[44%] ${
                             isPixel ? 'rounded-none' : 'rounded-full'
-                          } border-2 border-dashed shadow flex items-center justify-center pointer-events-none`}
+                          } border-2 border-dashed shadow flex items-center justify-center pointer-events-none animate-valid-pulse`}
                           style={{
                             borderColor: theme.board.highlight,
                             backgroundColor: `${theme.board.highlight}44`,

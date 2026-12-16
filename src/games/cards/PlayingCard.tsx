@@ -669,9 +669,11 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
     ? `w-11 h-16 sm:w-13 sm:h-19 text-xs ${radiusClass}`
     : `w-14 h-20 sm:w-18 sm:h-26 md:w-20 md:h-28 text-sm sm:text-base ${radiusClass}`;
 
+  const baseMotionClass = 'transition-transform duration-200 ease-out animate-card-deal';
+
   const interactiveClass =
     onClick && !disabled
-      ? 'cursor-pointer hover:-translate-y-1 active:scale-95 transition-all duration-150'
+      ? 'cursor-pointer hover:-translate-y-1.5 hover:shadow-xl active:scale-95'
       : '';
 
   if (faceDown || !card || card.faceUp === false) {
@@ -682,10 +684,13 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
         disabled={disabled || !onClick}
         onClick={onClick}
         style={backShell.outerStyle}
-        className={`${sizeClass} ${interactiveClass} ${
+        className={`${sizeClass} ${baseMotionClass} ${interactiveClass} ${
           selected ? backShell.selectedClass : backShell.defaultRingClass
         } ${backShell.outerClass} relative shrink-0 select-none overflow-hidden flex items-center justify-center ${className}`}
       >
+        {!isPixel && (
+          <div className="pointer-events-none absolute inset-0 rounded-[inherit] bg-gradient-to-br from-white/12 via-transparent to-black/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]" />
+        )}
         <CardBackArt themeId={themeId} small={small} />
       </button>
     );
@@ -704,12 +709,15 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
       type="button"
       disabled={disabled || !onClick}
       onClick={onClick}
-      className={`${sizeClass} ${interactiveClass} ${
+      className={`${sizeClass} ${baseMotionClass} ${interactiveClass} ${
         selected ? faceStyle.borderSelected : faceStyle.borderDefault
       } ${
         disabled && onClick ? 'opacity-60 cursor-not-allowed' : ''
       } relative shrink-0 select-none overflow-hidden ${faceStyle.containerBg} ${colorClass} flex flex-col justify-between p-1 sm:p-1.5 font-bold ${className}`}
     >
+      {!isPixel && (
+        <div className="pointer-events-none absolute inset-0 rounded-[inherit] bg-gradient-to-br from-white/25 via-transparent to-black/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.5),inset_0_-1px_2px_rgba(0,0,0,0.08)]" />
+      )}
       <CardFaceOverlay themeId={themeId} />
       <div className="relative z-10 flex flex-col items-center leading-none self-start">
         <span className={small ? 'text-[11px]' : 'text-xs sm:text-sm'} style={rankStyle}>

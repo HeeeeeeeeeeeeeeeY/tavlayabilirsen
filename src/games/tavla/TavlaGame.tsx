@@ -87,7 +87,7 @@ const DieFace: React.FC<DieFaceProps> = ({ value, used = false, rolling = false,
       className={`relative w-10 h-10 sm:w-11 sm:h-11 ${
         isPixel ? 'rounded-none border-2' : isAnime ? 'rounded-xl border-2' : 'rounded-xl border'
       } p-1.5 grid grid-cols-3 grid-rows-3 gap-0.5 transition-all duration-200 ${
-        rolling ? 'animate-spin' : ''
+        rolling ? 'animate-dice-roll' : ''
       } ${
         used
           ? 'opacity-35 scale-90 grayscale'
@@ -147,7 +147,7 @@ const CheckerDisc: React.FC<CheckerDiscProps> = ({ player, selected = false, bad
     <div
       className={`relative w-6 h-6 sm:w-8 sm:h-8 md:w-9 md:h-9 ${
         isPixel ? 'rounded-sm border-2' : isAnime ? 'rounded-full border-[2.5px]' : 'rounded-full border-2'
-      } shrink-0 flex items-center justify-center transition-transform duration-150 ${
+      } shrink-0 flex items-center justify-center transition-transform duration-150 animate-piece-drop ${
         selected ? 'scale-110 z-20' : ''
       } ${isWhite ? 'text-slate-900' : 'text-slate-50'}`}
       style={{
@@ -795,7 +795,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
               const isTopChecker = idx === visibleCount - 1;
               return (
                 <CheckerDisc
-                  key={idx}
+                  key={`${owner}-${idx}`}
                   player={owner}
                   selected={isSelected && isTopChecker}
                   badge={isTopChecker ? overflowCount : undefined}
@@ -821,7 +821,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
               isTop ? 'bottom-2 sm:bottom-3' : 'top-2 sm:top-3'
             } w-5 h-5 sm:w-6 sm:h-6 ${
               isPixel ? 'rounded-none' : 'rounded-full'
-            } border-2 border-white animate-pulse pointer-events-none`}
+            } border-2 border-white animate-valid-pulse pointer-events-none`}
             style={{
               backgroundColor: theme.board.accent,
               boxShadow: `0 0 0 2px rgba(0,0,0,0.55), 0 0 12px ${theme.board.accent}`,
@@ -1163,6 +1163,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                 <div className="flex flex-col items-center gap-1">
                   {state.bar.black > 0 && (
                     <CheckerDisc
+                      key={`bar-black-${state.bar.black}`}
                       player="black"
                       selected={selectedFrom === 'bar' && state.turn === 'black'}
                       badge={state.bar.black > 1 ? state.bar.black : undefined}
@@ -1178,6 +1179,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                 <div className="flex flex-col items-center gap-1">
                   {state.bar.white > 0 && (
                     <CheckerDisc
+                      key={`bar-white-${state.bar.white}`}
                       player="white"
                       selected={selectedFrom === 'bar' && state.turn === 'white'}
                       badge={state.bar.white > 1 ? state.bar.white : undefined}
@@ -1194,11 +1196,11 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                 type="button"
                 onClick={() => handleBearOffClick('black')}
                 aria-label="Siyah Pul Toplama Alanı"
-                className={`flex-1 ${
+                className={`relative flex-1 ${
                   isPixel ? 'rounded-none border-[3px]' : isAnime ? 'rounded-xl border-[3px]' : 'rounded-xl border-2'
                 } flex flex-col items-center justify-between p-1 sm:p-1.5 transition ${
                   state.turn === 'black' && validTargetsForSelection.has('off')
-                    ? 'cursor-pointer animate-pulse'
+                    ? 'cursor-pointer'
                     : 'cursor-default'
                 }`}
                 style={
@@ -1214,6 +1216,17 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                       }
                 }
               >
+                {state.turn === 'black' && validTargetsForSelection.has('off') && (
+                  <span
+                    className={`absolute top-1.5 right-1.5 w-2.5 h-2.5 ${
+                      isPixel ? 'rounded-none' : 'rounded-full'
+                    } border border-white animate-valid-pulse pointer-events-none`}
+                    style={{
+                      backgroundColor: theme.board.accent,
+                      boxShadow: `0 0 8px ${theme.board.accent}`,
+                    }}
+                  />
+                )}
                 <span className="text-[9px] sm:text-[10px] font-bold text-amber-200/80">
                   {state.off.black}/15
                 </span>
@@ -1221,7 +1234,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                   {Array.from({ length: state.off.black }, (_, i) => (
                     <div
                       key={i}
-                      className={`w-6 sm:w-9 h-1.5 sm:h-2 ${
+                      className={`w-6 sm:w-9 h-1.5 sm:h-2 animate-piece-drop ${
                         isPixel ? 'rounded-none border-2' : isAnime ? 'rounded-sm border-2' : 'rounded-sm border'
                       }`}
                       style={{
@@ -1241,11 +1254,11 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                 type="button"
                 onClick={() => handleBearOffClick('white')}
                 aria-label="Beyaz Pul Toplama Alanı"
-                className={`flex-1 ${
+                className={`relative flex-1 ${
                   isPixel ? 'rounded-none border-[3px]' : isAnime ? 'rounded-xl border-[3px]' : 'rounded-xl border-2'
                 } flex flex-col items-center justify-between p-1 sm:p-1.5 transition ${
                   state.turn === 'white' && validTargetsForSelection.has('off')
-                    ? 'cursor-pointer animate-pulse'
+                    ? 'cursor-pointer'
                     : 'cursor-default'
                 }`}
                 style={
@@ -1261,6 +1274,17 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                       }
                 }
               >
+                {state.turn === 'white' && validTargetsForSelection.has('off') && (
+                  <span
+                    className={`absolute bottom-1.5 right-1.5 w-2.5 h-2.5 ${
+                      isPixel ? 'rounded-none' : 'rounded-full'
+                    } border border-white animate-valid-pulse pointer-events-none`}
+                    style={{
+                      backgroundColor: theme.board.accent,
+                      boxShadow: `0 0 8px ${theme.board.accent}`,
+                    }}
+                  />
+                )}
                 <span className="text-[8px] sm:text-[9px] uppercase tracking-tight text-amber-100/70">
                   Beyaz
                 </span>
@@ -1268,7 +1292,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                   {Array.from({ length: state.off.white }, (_, i) => (
                     <div
                       key={i}
-                      className={`w-6 sm:w-9 h-1.5 sm:h-2 ${
+                      className={`w-6 sm:w-9 h-1.5 sm:h-2 animate-piece-drop ${
                         isPixel ? 'rounded-none border-2' : isAnime ? 'rounded-sm border-2' : 'rounded-sm border'
                       }`}
                       style={{
