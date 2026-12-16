@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Peer, { type DataConnection } from 'peerjs';
 import type { MultiplayerController, NetMessage } from '../types';
+import { MqttWsClient } from './mqttWsClient';
 
-const PEER_PREFIX = 'tavla-app-room-';
+const TOPIC_PREFIX = 'tavlayabilirsen/v2/room/';
 const LAN_PORT = 4040;
 const LAN_TIMEOUT_MS = 800;
 const CONNECT_TIMEOUT_MS = 15000;
@@ -10,8 +10,18 @@ const CONNECT_TIMEOUT_MS = 15000;
 type LanRoom = { code: string; host: string; gameId: string };
 type Status = MultiplayerController['status'];
 
+type WireEnvelope =
+  | { _sys: 'join'; from: string; name: string }
+  | { _sys: 'welcome'; from: string; name: string; gameId: string }
+  | { _sys: 'msg'; from: string; data: NetMessage }
+  | { _sys: 'leave'; from: string };
+
 function getLanEndpoint(path = '/rooms'): string | null {
   if (typeof window === 'undefined' || !window.location?.hostname) {
+    return null;
+  }
+  // Prevent mixed-content errors on HTTPS deployments like Vercel.
+  if (window.location.protocol !== 'http:') {
     return null;
   }
   return `http://${window.location.hostname}:${LAN_PORT}${path}`;
@@ -19,6 +29,11 @@ function getLanEndpoint(path = '/rooms'): string | null {
 
 function generateRoomCode(): string {
   return Math.floor(1000 + Math.random() * 9000).toString();
+}
+
+function makeClientId(): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `tb-${Date.now().toString(36)}-${rand}`;
 }
 
 function cleanRoomCode(raw: string): string {
@@ -40,42 +55,27 @@ function isNetMessage(value: unknown): value is NetMessage {
   );
 }
 
-function extractMetaName(payload: unknown): string | null {
-  if (typeof payload !== 'object' || payload === null) return null;
-  const name = (payload as Record<string, unknown>).name;
-  if (typeof name === 'string' && name.trim()) {
-    return name.trim().slice(0, 24);
-  }
-  return null;
-}
-
-function getPeerErrorType(err: unknown): string {
-  if (typeof err === 'object' && err !== null && 'type' in err) {
-    const t = (err as { type?: unknown }).type;
-    if (typeof t === 'string') return t;
-  }
-  return '';
-}
-
-function formatPeerError(err: unknown, fallback: string): string {
-  const errType = getPeerErrorType(err);
-  switch (errType) {
-    case 'peer-unavailable':
-      return 'Oda bulunamadı. Kodu kontrol edip tekrar deneyin.';
-    case 'unavailable-id':
-      return 'Bu oda kodu şu an kullanımda. Tekrar deneyin.';
-    case 'network':
-    case 'server-error':
-    case 'socket-error':
-    case 'socket-closed':
-      return 'Sinyal sunucusuna bağlanılamadı. İnternet/WiFi bağlantınızı kontrol edin.';
-    case 'webrtc':
-      return 'WebRTC P2P bağlantısı kurulamadı.';
-    default:
-      if (err instanceof Error && err.message) {
-        return err.message;
-      }
-      return fallback;
+function parseEnvelope(raw: string): WireEnvelope | null {
+  try {
+    const obj: unknown = JSON.parse(raw);
+    if (typeof obj !== 'object' || obj === null) return null;
+    const rec = obj as Record<string, unknown>;
+    if (typeof rec._sys !== 'string' || typeof rec.from !== 'string') return null;
+    if (rec._sys === 'join' && typeof rec.name === 'string') {
+      return { _sys: 'join', from: rec.from, name: rec.name };
+    }
+    if (rec._sys === 'welcome' && typeof rec.name === 'string' && typeof rec.gameId === 'string') {
+      return { _sys: 'welcome', from: rec.from, name: rec.name, gameId: rec.gameId };
+    }
+    if (rec._sys === 'msg' && isNetMessage(rec.data)) {
+      return { _sys: 'msg', from: rec.from, data: rec.data };
+    }
+    if (rec._sys === 'leave') {
+      return { _sys: 'leave', from: rec.from };
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -142,18 +142,6 @@ async function unregisterLanRoomSilent(code: string): Promise<void> {
   }
 }
 
-function createPeerInstance(peerId?: string): Peer {
-  const options = {
-    config: {
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-      ],
-    },
-  };
-  return peerId ? new Peer(peerId, options) : new Peer(options);
-}
-
 export function useMultiplayer(): MultiplayerController {
   const [status, setStatus] = useState<Status>('idle');
   const [roomCode, setRoomCode] = useState<string | null>(null);
@@ -163,14 +151,17 @@ export function useMultiplayer(): MultiplayerController {
   const [error, setError] = useState<string | null>(null);
   const [lanRooms, setLanRooms] = useState<LanRoom[]>([]);
 
-  const peerRef = useRef<Peer | null>(null);
-  const connRef = useRef<DataConnection | null>(null);
+  const clientRef = useRef<MqttWsClient | null>(null);
+  const clientIdRef = useRef<string>(makeClientId());
+  const topicRef = useRef<string | null>(null);
   const subscribersRef = useRef<Set<(msg: NetMessage) => void>>(new Set());
   const statusRef = useRef<Status>('idle');
   const isHostRef = useRef(false);
   const roomCodeRef = useRef<string | null>(null);
   const myNameRef = useRef('');
+  const activeGameIdRef = useRef('tavla');
   const connectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryJoinTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   statusRef.current = status;
@@ -188,218 +179,153 @@ export function useMultiplayer(): MultiplayerController {
       clearTimeout(connectTimerRef.current);
       connectTimerRef.current = null;
     }
+    if (retryJoinTimerRef.current !== null) {
+      clearInterval(retryJoinTimerRef.current);
+      retryJoinTimerRef.current = null;
+    }
     if (heartbeatTimerRef.current !== null) {
       clearInterval(heartbeatTimerRef.current);
       heartbeatTimerRef.current = null;
     }
   }, []);
 
-  const cleanupPeer = useCallback(
-    (notifyLanDelete = true) => {
-      clearTimers();
-
-      const activeCode = roomCodeRef.current;
-      const wasHost = isHostRef.current;
-
-      const conn = connRef.current;
-      connRef.current = null;
-      if (conn) {
-        try {
-          conn.close();
-        } catch {
-          // Ignore close errors during teardown.
-        }
-      }
-
-      const peer = peerRef.current;
-      peerRef.current = null;
-      if (peer) {
-        try {
-          peer.destroy();
-        } catch {
-          // Ignore destroy errors during teardown.
-        }
-      }
-
-      if (notifyLanDelete && wasHost && activeCode) {
-        void unregisterLanRoomSilent(activeCode);
-      }
-    },
-    [clearTimers],
-  );
-
-  const emitMessage = useCallback((raw: unknown) => {
-    if (!isNetMessage(raw)) return;
-    if (raw.type === 'meta') {
-      const remoteName = extractMetaName(raw.payload);
-      if (remoteName) {
-        setPeerName(remoteName);
-      }
-    }
+  const emitMessage = useCallback((msg: NetMessage) => {
     subscribersRef.current.forEach((handler) => {
       try {
-        handler(raw);
+        handler(msg);
       } catch {
         // Prevent a subscriber error from breaking other listeners.
       }
     });
   }, []);
 
-  const attachConnectionListeners = useCallback(
-    (conn: DataConnection, onOpened?: () => void, onFailed?: (reason: string) => void) => {
-      let opened = false;
+  const publishEnvelope = useCallback((env: WireEnvelope) => {
+    const client = clientRef.current;
+    const topic = topicRef.current;
+    if (!client || !topic || !client.isConnected()) return;
+    client.publish(topic, JSON.stringify(env));
+  }, []);
 
-      conn.on('open', () => {
-        if (connRef.current !== conn) return;
-        opened = true;
-        if (connectTimerRef.current !== null) {
-          clearTimeout(connectTimerRef.current);
-          connectTimerRef.current = null;
-        }
-        setStatus('connected');
-        setError(null);
-        onOpened?.();
-      });
+  const cleanupConnection = useCallback(
+    (notifyLeave = true) => {
+      clearTimers();
 
-      conn.on('data', (data) => {
-        if (connRef.current !== conn) return;
-        emitMessage(data);
-      });
+      const activeCode = roomCodeRef.current;
+      const wasHost = isHostRef.current;
 
-      conn.on('close', () => {
-        if (connRef.current !== conn) return;
-        connRef.current = null;
-        setPeerName('');
-        if (isHostRef.current && peerRef.current && !peerRef.current.destroyed) {
-          setStatus('waiting');
-          setError('Misafir bağlantıyı kapattı. Yeni oyuncu bekleniyor.');
-        } else {
-          cleanupPeer(false);
-          setStatus('idle');
-          setRoomCode(null);
-          setIsHost(false);
-          setError('Bağlantı sonlandırıldı.');
-        }
-      });
+      if (notifyLeave && clientRef.current?.isConnected() && topicRef.current) {
+        publishEnvelope({ _sys: 'leave', from: clientIdRef.current });
+      }
 
-      conn.on('error', (err) => {
-        if (connRef.current !== conn) return;
-        const msg = formatPeerError(err, 'Veri kanalı hatası oluştu.');
-        if (!opened) {
-          onFailed?.(msg);
-        }
-        setError(msg);
-      });
+      const client = clientRef.current;
+      clientRef.current = null;
+      topicRef.current = null;
+      if (client) {
+        client.disconnect();
+      }
+
+      if (notifyLeave && wasHost && activeCode) {
+        void unregisterLanRoomSilent(activeCode);
+      }
     },
-    [cleanupPeer, emitMessage],
+    [clearTimers, publishEnvelope],
   );
 
   const createRoom = useCallback(
     async (gameId: string, playerName: string): Promise<string> => {
-      cleanupPeer(true);
+      cleanupConnection(true);
 
       const safeName = cleanPlayerName(playerName);
+      const code = generateRoomCode();
+      const topic = `${TOPIC_PREFIX}${code}`;
+      const myClientId = makeClientId();
+
+      clientIdRef.current = myClientId;
+      topicRef.current = topic;
+      activeGameIdRef.current = gameId;
+
       setMyName(safeName);
       setPeerName('');
       setError(null);
       setIsHost(true);
+      setRoomCode(code);
       setStatus('creating');
 
-      const attemptCreate = (retriesLeft: number): Promise<string> => {
-        const code = generateRoomCode();
-        setRoomCode(code);
+      const client = new MqttWsClient(myClientId);
+      clientRef.current = client;
 
-        return new Promise<string>((resolve, reject) => {
-          const peer = createPeerInstance(`${PEER_PREFIX}${code}`);
-          peerRef.current = peer;
-          let settled = false;
+      client.onMessage((msgTopic, rawPayload) => {
+        if (clientRef.current !== client || msgTopic !== topic) return;
+        const env = parseEnvelope(rawPayload);
+        if (!env || env.from === myClientId) return;
 
-          peer.on('open', () => {
-            if (peerRef.current !== peer) return;
-            settled = true;
-            setStatus('waiting');
-            setError(null);
+        if (env._sys === 'join') {
+          const guestName = cleanPlayerName(env.name);
+          setPeerName(guestName);
+          setStatus('connected');
+          setError(null);
 
-            const roomEntry: LanRoom = { code, host: safeName, gameId };
-            void registerLanRoomSilent(roomEntry).then(() => refreshLanRooms());
-
-            heartbeatTimerRef.current = setInterval(() => {
-              if (peerRef.current === peer && !peer.destroyed && statusRef.current === 'waiting') {
-                void registerLanRoomSilent(roomEntry);
-              }
-            }, 60_000);
-
-            resolve(code);
+          publishEnvelope({
+            _sys: 'welcome',
+            from: myClientId,
+            name: safeName,
+            gameId: activeGameIdRef.current,
           });
 
-          peer.on('connection', (incomingConn) => {
-            if (peerRef.current !== peer) return;
-            if (connRef.current && connRef.current !== incomingConn) {
-              try {
-                connRef.current.close();
-              } catch {
-                // Ignore close errors for superseded connection.
-              }
-            }
-            connRef.current = incomingConn;
-
-            const sendHostMeta = () => {
-              if (!incomingConn.open) return;
-              const metaMsg: NetMessage = {
-                type: 'meta',
-                gameId,
-                payload: { name: safeName },
-                sender: safeName,
-                ts: Date.now(),
-              };
-              try {
-                incomingConn.send(metaMsg);
-              } catch {
-                // Ignore if socket closes simultaneously.
-              }
-            };
-
-            attachConnectionListeners(incomingConn, sendHostMeta);
-
-            if (incomingConn.open) {
-              setStatus('connected');
-              setError(null);
-              sendHostMeta();
-            }
+          emitMessage({
+            type: 'meta',
+            gameId: activeGameIdRef.current,
+            payload: { name: guestName },
+            sender: guestName,
+            ts: Date.now(),
           });
+        } else if (env._sys === 'msg') {
+          emitMessage(env.data);
+        } else if (env._sys === 'leave') {
+          setPeerName('');
+          setStatus('waiting');
+          setError('Rakip odadan ayrıldı. Yeni oyuncu bekleniyor.');
+        }
+      });
 
-          peer.on('error', (err) => {
-            if (peerRef.current !== peer) return;
-            const errType = getPeerErrorType(err);
+      client.onClose(() => {
+        if (clientRef.current !== client) return;
+        cleanupConnection(false);
+        setStatus('error');
+        setError('Sunucu bağlantısı kesildi. Odayı yeniden kurun.');
+      });
 
-            if (!settled && errType === 'unavailable-id' && retriesLeft > 0) {
-              peerRef.current = null;
-              try {
-                peer.destroy();
-              } catch {
-                // Ignore destroy error.
-              }
-              attemptCreate(retriesLeft - 1).then(resolve, reject);
-              return;
-            }
+      try {
+        await client.connect(8000);
+        if (clientRef.current !== client) return code;
+        client.subscribe(topic);
+        setStatus('waiting');
+        setError(null);
 
-            const message = formatPeerError(err, 'Oda oluşturulamadı.');
-            setError(message);
-            if (!settled) {
-              settled = true;
-              cleanupPeer(false);
-              setStatus('error');
-              setRoomCode(null);
-              setIsHost(false);
-              reject(new Error(message));
-            }
-          });
-        });
-      };
+        const roomEntry: LanRoom = { code, host: safeName, gameId };
+        void registerLanRoomSilent(roomEntry).then(() => refreshLanRooms());
 
-      return attemptCreate(2);
+        heartbeatTimerRef.current = setInterval(() => {
+          if (clientRef.current === client && statusRef.current === 'waiting') {
+            void registerLanRoomSilent(roomEntry);
+          }
+        }, 60_000);
+
+        return code;
+      } catch (err) {
+        cleanupConnection(false);
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Oda oluşturulamadı. İnternet bağlantınızı kontrol edin.';
+        setStatus('error');
+        setRoomCode(null);
+        setIsHost(false);
+        setError(message);
+        throw new Error(message);
+      }
     },
-    [attachConnectionListeners, cleanupPeer, refreshLanRooms],
+    [cleanupConnection, emitMessage, publishEnvelope, refreshLanRooms],
   );
 
   const joinRoom = useCallback(
@@ -412,9 +338,15 @@ export function useMultiplayer(): MultiplayerController {
         throw new Error(msg);
       }
 
-      cleanupPeer(true);
+      cleanupConnection(true);
 
       const safeName = cleanPlayerName(playerName);
+      const topic = `${TOPIC_PREFIX}${cleanCode}`;
+      const myClientId = makeClientId();
+
+      clientIdRef.current = myClientId;
+      topicRef.current = topic;
+
       setMyName(safeName);
       setPeerName('');
       setError(null);
@@ -422,88 +354,115 @@ export function useMultiplayer(): MultiplayerController {
       setRoomCode(cleanCode);
       setStatus('connecting');
 
+      const client = new MqttWsClient(myClientId);
+      clientRef.current = client;
+
       return new Promise<void>((resolve, reject) => {
-        const peer = createPeerInstance();
-        peerRef.current = peer;
         let settled = false;
 
         const fail = (message: string) => {
           if (settled) return;
           settled = true;
-          cleanupPeer(false);
+          cleanupConnection(false);
           setStatus('error');
           setError(message);
           reject(new Error(message));
         };
 
         connectTimerRef.current = setTimeout(() => {
-          fail('Odaya bağlanılamadı (zaman aşımı). Oda kodunu kontrol edin.');
+          fail('Oda yanıt vermedi. Oda sahibinin ekranının açık ve kodun doğru olduğundan emin olun.');
         }, CONNECT_TIMEOUT_MS);
 
-        peer.on('open', () => {
-          if (peerRef.current !== peer || settled) return;
-          const conn = peer.connect(`${PEER_PREFIX}${cleanCode}`, { reliable: true });
-          connRef.current = conn;
+        client.onMessage((msgTopic, rawPayload) => {
+          if (clientRef.current !== client || msgTopic !== topic) return;
+          const env = parseEnvelope(rawPayload);
+          if (!env || env.from === myClientId) return;
 
-          const onOpen = () => {
-            if (settled) return;
-            settled = true;
-            const metaMsg: NetMessage = {
-              type: 'meta',
-              gameId: '',
-              payload: { name: safeName },
-              sender: safeName,
-              ts: Date.now(),
-            };
-            try {
-              conn.send(metaMsg);
-            } catch {
-              // Ignore transient send error.
-            }
-            resolve();
-          };
-
-          attachConnectionListeners(conn, onOpen, fail);
-
-          if (conn.open) {
-            if (connectTimerRef.current !== null) {
-              clearTimeout(connectTimerRef.current);
-              connectTimerRef.current = null;
-            }
+          if (env._sys === 'welcome') {
+            const hostName = cleanPlayerName(env.name);
+            activeGameIdRef.current = env.gameId;
+            setPeerName(hostName);
             setStatus('connected');
             setError(null);
-            onOpen();
+
+            if (!settled) {
+              settled = true;
+              clearTimers();
+              resolve();
+            }
+
+            emitMessage({
+              type: 'meta',
+              gameId: env.gameId,
+              payload: { name: hostName },
+              sender: hostName,
+              ts: Date.now(),
+            });
+          } else if (env._sys === 'msg') {
+            emitMessage(env.data);
+          } else if (env._sys === 'leave') {
+            cleanupConnection(false);
+            setStatus('idle');
+            setRoomCode(null);
+            setIsHost(false);
+            setPeerName('');
+            setError('Oda sahibi odayı kapattı.');
           }
         });
 
-        peer.on('error', (err) => {
-          if (peerRef.current !== peer) return;
-          const message = formatPeerError(err, 'Odaya bağlanırken hata oluştu.');
+        client.onClose(() => {
+          if (clientRef.current !== client) return;
           if (!settled) {
-            fail(message);
+            fail('Sunucu bağlantısı kesildi.');
           } else {
-            setError(message);
+            cleanupConnection(false);
+            setStatus('error');
+            setError('Sunucu bağlantısı kesildi.');
           }
         });
+
+        void client
+          .connect(8000)
+          .then(() => {
+            if (clientRef.current !== client || settled) return;
+            client.subscribe(topic);
+
+            const sendJoin = () => {
+              if (clientRef.current !== client || settled) return;
+              publishEnvelope({ _sys: 'join', from: myClientId, name: safeName });
+            };
+
+            sendJoin();
+            retryJoinTimerRef.current = setInterval(sendJoin, 2000);
+          })
+          .catch((err) => {
+            const message =
+              err instanceof Error && err.message
+                ? err.message
+                : 'Odaya bağlanırken hata oluştu.';
+            fail(message);
+          });
       });
     },
-    [attachConnectionListeners, cleanupPeer],
+    [cleanupConnection, clearTimers, emitMessage, publishEnvelope],
   );
 
-  const send = useCallback((msg: NetMessage) => {
-    const conn = connRef.current;
-    if (!conn || !conn.open) return;
-    const enriched: NetMessage = {
-      ...msg,
-      sender: msg.sender ?? (myNameRef.current || undefined),
-      ts: msg.ts ?? Date.now(),
-    };
-    try {
-      conn.send(enriched);
-    } catch {
-      // Ignore send failure when connection is closing.
-    }
-  }, []);
+  const send = useCallback(
+    (msg: NetMessage) => {
+      if (!clientRef.current?.isConnected() || !topicRef.current) return;
+      const enriched: NetMessage = {
+        ...msg,
+        sender: msg.sender ?? (myNameRef.current || undefined),
+        ts: msg.ts ?? Date.now(),
+      };
+      publishEnvelope({
+        _sys: 'msg',
+        from: clientIdRef.current,
+        data: enriched,
+      });
+    },
+    [publishEnvelope],
+  );
 
   const subscribe = useCallback((handler: (msg: NetMessage) => void): (() => void) => {
     subscribersRef.current.add(handler);
@@ -513,21 +472,21 @@ export function useMultiplayer(): MultiplayerController {
   }, []);
 
   const disconnect = useCallback(() => {
-    cleanupPeer(true);
+    cleanupConnection(true);
     setStatus('idle');
     setRoomCode(null);
     setIsHost(false);
     setPeerName('');
     setError(null);
     void refreshLanRooms();
-  }, [cleanupPeer, refreshLanRooms]);
+  }, [cleanupConnection, refreshLanRooms]);
 
   useEffect(() => {
     void refreshLanRooms();
     return () => {
-      cleanupPeer(true);
+      cleanupConnection(true);
     };
-  }, [cleanupPeer, refreshLanRooms]);
+  }, [cleanupConnection, refreshLanRooms]);
 
   return {
     status,

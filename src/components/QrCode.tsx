@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import { Check, Copy, Share2 } from 'lucide-react';
 
 export interface QrCodeProps {
@@ -6,85 +7,6 @@ export interface QrCodeProps {
   shareUrl: string;
   gameLabel?: string;
   size?: number;
-}
-
-const MATRIX_SIZE = 21;
-
-function fnv1aHash(input: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-}
-
-function createPrng(seed: number): () => number {
-  let state = seed || 1;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function isFinderModule(r: number, c: number, originR: number, originC: number): boolean | null {
-  const dr = r - originR;
-  const dc = c - originC;
-  if (dr < -1 || dr > 7 || dc < -1 || dc > 7) return null;
-  if (dr === -1 || dr === 7 || dc === -1 || dc === 7) return false;
-  if (dr === 0 || dr === 6 || dc === 0 || dc === 6) return true;
-  if (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4) return true;
-  return false;
-}
-
-function buildMatrix(seedText: string): boolean[][] {
-  const rand = createPrng(fnv1aHash(seedText));
-  const matrix: boolean[][] = Array.from({ length: MATRIX_SIZE }, () =>
-    Array.from({ length: MATRIX_SIZE }, () => false),
-  );
-
-  for (let r = 0; r < MATRIX_SIZE; r += 1) {
-    for (let c = 0; c < MATRIX_SIZE; c += 1) {
-      const topLeft = isFinderModule(r, c, 0, 0);
-      if (topLeft !== null) {
-        matrix[r][c] = topLeft;
-        continue;
-      }
-
-      const topRight = isFinderModule(r, c, 0, MATRIX_SIZE - 7);
-      if (topRight !== null) {
-        matrix[r][c] = topRight;
-        continue;
-      }
-
-      const bottomLeft = isFinderModule(r, c, MATRIX_SIZE - 7, 0);
-      if (bottomLeft !== null) {
-        matrix[r][c] = bottomLeft;
-        continue;
-      }
-
-      // Timing strips on row 6 / col 6
-      if (r === 6 || c === 6) {
-        matrix[r][c] = (r + c) % 2 === 0;
-        continue;
-      }
-
-      // Small alignment accent near bottom-right
-      if (r >= 13 && r <= 17 && c >= 13 && c <= 17) {
-        const isBorder = r === 13 || r === 17 || c === 13 || c === 17;
-        const isCenter = r === 15 && c === 15;
-        matrix[r][c] = isBorder || isCenter;
-        continue;
-      }
-
-      // Deterministic pseudo-data modules
-      matrix[r][c] = rand() > 0.48;
-    }
-  }
-
-  return matrix;
 }
 
 async function copyTextSafe(text: string): Promise<boolean> {
@@ -121,8 +43,30 @@ export const QrCode: React.FC<QrCodeProps> = ({
   size = 156,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
 
-  const matrix = useMemo(() => buildMatrix(`${code}|${shareUrl}`), [code, shareUrl]);
+  useEffect(() => {
+    let cancelled = false;
+    QRCode.toDataURL(shareUrl, {
+      width: size * 2,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#022c22',
+        light: '#ffffff',
+      },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl('');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [shareUrl, size]);
 
   const canShare =
     typeof navigator !== 'undefined' && typeof navigator.share === 'function';
@@ -157,39 +101,24 @@ export const QrCode: React.FC<QrCodeProps> = ({
     <div className="rounded-2xl border border-emerald-500/25 bg-slate-950/70 p-4 flex flex-col items-center gap-4">
       <div className="flex flex-col sm:flex-row items-center gap-4 w-full justify-center">
         <div
-          className="rounded-2xl bg-white p-2.5 shadow-lg shadow-emerald-950/50 shrink-0"
-          aria-label={`Oda ${code} görsel kodu`}
+          className="rounded-2xl bg-white p-2 shadow-lg shadow-emerald-950/50 shrink-0 flex items-center justify-center"
+          style={{ width: size + 16, height: size + 16 }}
+          aria-label={`Oda ${code} QR kodu`}
         >
-          <svg
-            width={size}
-            height={size}
-            viewBox={`-1 -1 ${MATRIX_SIZE + 2} ${MATRIX_SIZE + 2}`}
-            shapeRendering="crispEdges"
-            role="img"
-            aria-label={`Oda ${code} QR deseni`}
-          >
-            <rect
-              x={-1}
-              y={-1}
-              width={MATRIX_SIZE + 2}
-              height={MATRIX_SIZE + 2}
-              fill="#ffffff"
+          {qrDataUrl ? (
+            <img
+              src={qrDataUrl}
+              alt={`Oda ${code} QR kodu`}
+              width={size}
+              height={size}
+              className="rounded-lg block"
             />
-            {matrix.map((row, r) =>
-              row.map((filled, c) =>
-                filled ? (
-                  <rect
-                    key={`${r}-${c}`}
-                    x={c}
-                    y={r}
-                    width={1}
-                    height={1}
-                    fill="#022c22"
-                  />
-                ) : null,
-              ),
-            )}
-          </svg>
+          ) : (
+            <div
+              className="rounded-lg bg-slate-100 animate-pulse"
+              style={{ width: size, height: size }}
+            />
+          )}
         </div>
 
         <div className="flex flex-col items-center sm:items-start gap-2 text-center sm:text-left">
@@ -207,7 +136,7 @@ export const QrCode: React.FC<QrCodeProps> = ({
             ))}
           </div>
           <p className="text-xs text-slate-400 max-w-[220px] leading-relaxed">
-            Arkadaşına bu 4 haneli kodu söyle veya aşağıdaki davet linkini paylaş.
+            Kamerayla QR kodu okut ya da 4 haneli kodu arkadaşına paylaş.
           </p>
         </div>
       </div>
