@@ -11,6 +11,7 @@ import {
   Trophy,
   Users,
   Wifi,
+  X,
 } from 'lucide-react';
 import type { GameMode, GameProps, NetMessage } from '../../types';
 import { useTheme } from '../../theme/ThemeContext';
@@ -30,12 +31,30 @@ import {
   createInitialChessState,
   findMatchingLegalMove,
   getLegalMovesForSquare,
+  getPremoveTargetsForSquare,
 } from './chessEngine';
 
 interface NetMovePayload {
   from: Coord;
   to: Coord;
   promotion?: PromotionPieceType;
+}
+
+interface PremoveEntry {
+  from: Coord;
+  to: Coord;
+  promotion?: PromotionPieceType;
+}
+
+interface DragState {
+  from: Coord;
+  piece: Piece;
+  startX: number;
+  startY: number;
+  clientX: number;
+  clientY: number;
+  hoverSquare: Coord | null;
+  active: boolean;
 }
 
 const PIECE_ORDER: Record<PieceType, number> = {
@@ -249,12 +268,19 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   const [selected, setSelected] = useState<Coord | null>(null);
   const [flipped, setFlipped] = useState<boolean>(false);
   const [aiThinking, setAiThinking] = useState<boolean>(false);
+  const [premove, setPremove] = useState<PremoveEntry | null>(null);
+  const [dragState, setDragState] = useState<DragState | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{
     from: Coord;
     to: Coord;
+    isPremove?: boolean;
   } | null>(null);
 
   const moveListEndRef = useRef<HTMLDivElement | null>(null);
+  const boardGridRef = useRef<HTMLDivElement | null>(null);
+  const suppressClickRef = useRef<boolean>(false);
+  const dragStateRef = useRef<DragState | null>(null);
+  dragStateRef.current = dragState;
 
   const myWifiColor: PieceColor = mp.isHost ? 'w' : 'b';
 
@@ -276,6 +302,8 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
       setState(createInitialChessState());
       setSnapshots([]);
       setSelected(null);
+      setPremove(null);
+      setDragState(null);
       setPendingPromotion(null);
       setAiThinking(false);
 
@@ -339,12 +367,13 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
           setSnapshots((snaps) => [...snaps, prev]);
           return applyChessMove(prev, legalMove);
         });
-        setSelected(null);
-        setPendingPromotion(null);
+        setPendingPromotion((prevPromo) => (prevPromo?.isPremove ? prevPromo : null));
       } else if (msg.type === 'restart') {
         setState(createInitialChessState());
         setSnapshots([]);
         setSelected(null);
+        setPremove(null);
+        setDragState(null);
         setPendingPromotion(null);
       }
     });
@@ -364,7 +393,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
       if (aiMove) {
         commitMove(aiMove, false);
       }
-    }, 140);
+    }, 180);
 
     return () => {
       window.clearTimeout(timer);
@@ -372,17 +401,11 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     };
   }, [mode, state, playerColor, difficulty, commitMove]);
 
-  const legalMovesForSelected = useMemo(() => {
-    if (!selected) return [];
-    return getLegalMovesForSquare(
-      state.board,
-      state.turn,
-      state.castling,
-      state.enPassant,
-      selected,
-      false
-    );
-  }, [selected, state.board, state.turn, state.castling, state.enPassant]);
+  const myControlledColor: PieceColor | null = useMemo(() => {
+    if (mode === 'ai') return playerColor;
+    if (mode === 'wifi') return mp.status === 'connected' ? myWifiColor : null;
+    return state.turn;
+  }, [mode, playerColor, mp.status, myWifiColor, state.turn]);
 
   const canInteractNow = useMemo(() => {
     if (state.status !== 'ongoing') return false;
@@ -401,43 +424,283 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     myWifiColor,
   ]);
 
+  const canPremoveNow = useMemo(() => {
+    if (state.status !== 'ongoing') return false;
+    if (pendingPromotion) return false;
+    if (mode === 'ai') return state.turn !== playerColor;
+    if (mode === 'wifi') return mp.status === 'connected' && state.turn !== myWifiColor;
+    return false;
+  }, [state.status, state.turn, pendingPromotion, mode, playerColor, mp.status, myWifiColor]);
+
+  const interactiveColor: PieceColor | null = canInteractNow
+    ? state.turn
+    : canPremoveNow
+      ? myControlledColor
+      : null;
+
+  const legalMovesForSelected = useMemo(() => {
+    if (!selected || !canInteractNow) return [];
+    return getLegalMovesForSquare(
+      state.board,
+      state.turn,
+      state.castling,
+      state.enPassant,
+      selected,
+      false
+    );
+  }, [selected, canInteractNow, state.board, state.turn, state.castling, state.enPassant]);
+
+  const premoveTargetsForSelected = useMemo(() => {
+    if (!selected || !canPremoveNow || !myControlledColor) return [];
+    const selPiece = state.board[selected.row]?.[selected.col];
+    if (!selPiece || selPiece.color !== myControlledColor) return [];
+    return getPremoveTargetsForSquare(state.board, selected);
+  }, [selected, canPremoveNow, myControlledColor, state.board]);
+
+  // Execute queued premove immediately when it becomes the player's turn
+  useEffect(() => {
+    if (!canInteractNow || !premove) return;
+    const queued = premove;
+    setPremove(null);
+
+    const movedPiece = state.board[queued.from.row]?.[queued.from.col];
+    if (!movedPiece || movedPiece.color !== state.turn) return;
+
+    const promoRow = movedPiece.color === 'w' ? 0 : 7;
+    const isPawnPromotion = movedPiece.type === 'P' && queued.to.row === promoRow;
+    const legalMove = findMatchingLegalMove(
+      state,
+      queued.from,
+      queued.to,
+      queued.promotion ?? (isPawnPromotion ? 'Q' : undefined)
+    );
+    if (!legalMove) return;
+
+    const timer = window.setTimeout(() => {
+      commitMove(legalMove, mode === 'wifi');
+    }, 45);
+    return () => window.clearTimeout(timer);
+  }, [canInteractNow, premove, state, mode, commitMove]);
+
+  // Clear premove when game ends
+  useEffect(() => {
+    if (state.status !== 'ongoing' && premove) {
+      setPremove(null);
+    }
+  }, [state.status, premove]);
+
+  const attemptMoveOrPremove = useCallback(
+    (from: Coord, to: Coord): boolean => {
+      if (from.row === to.row && from.col === to.col) return false;
+
+      if (canInteractNow) {
+        const legalMoves = getLegalMovesForSquare(
+          state.board,
+          state.turn,
+          state.castling,
+          state.enPassant,
+          from,
+          false
+        );
+        const matchingMoves = legalMoves.filter(
+          (m) => m.to.row === to.row && m.to.col === to.col
+        );
+        if (matchingMoves.length > 0) {
+          const hasPromotion = matchingMoves.some((m) => Boolean(m.promotion));
+          if (hasPromotion) {
+            setPendingPromotion({ from, to, isPremove: false });
+            return true;
+          }
+          commitMove(matchingMoves[0], mode === 'wifi');
+          return true;
+        }
+        return false;
+      }
+
+      if (canPremoveNow && myControlledColor) {
+        const piece = state.board[from.row]?.[from.col];
+        if (!piece || piece.color !== myControlledColor) return false;
+        const targets = getPremoveTargetsForSquare(state.board, from);
+        const isAllowed = targets.some((t) => t.row === to.row && t.col === to.col);
+        if (!isAllowed) return false;
+
+        const promoRow = myControlledColor === 'w' ? 0 : 7;
+        if (piece.type === 'P' && to.row === promoRow) {
+          setPendingPromotion({ from, to, isPremove: true });
+          setSelected(null);
+          return true;
+        }
+
+        setPremove({ from, to });
+        setSelected(null);
+        return true;
+      }
+
+      return false;
+    },
+    [
+      canInteractNow,
+      canPremoveNow,
+      myControlledColor,
+      state.board,
+      state.turn,
+      state.castling,
+      state.enPassant,
+      commitMove,
+      mode,
+    ]
+  );
+
+  const getBoardSquareFromClientPos = useCallback(
+    (clientX: number, clientY: number): Coord | null => {
+      const gridEl = boardGridRef.current;
+      if (!gridEl) return null;
+      const rect = gridEl.getBoundingClientRect();
+      if (
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom ||
+        rect.width <= 0 ||
+        rect.height <= 0
+      ) {
+        return null;
+      }
+      const cIdx = Math.min(7, Math.max(0, Math.floor(((clientX - rect.left) / rect.width) * 8)));
+      const rIdx = Math.min(7, Math.max(0, Math.floor(((clientY - rect.top) / rect.height) * 8)));
+      return {
+        row: flipped ? 7 - rIdx : rIdx,
+        col: flipped ? 7 - cIdx : cIdx,
+      };
+    },
+    [flipped]
+  );
+
+  // Global pointer tracking for smooth desktop mouse + mobile touch drag-and-drop
+  const isTrackingPointer = dragState !== null;
+  useEffect(() => {
+    if (!isTrackingPointer) return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const current = dragStateRef.current;
+      if (!current) return;
+      const dx = e.clientX - current.startX;
+      const dy = e.clientY - current.startY;
+      const movedEnough = current.active || dx * dx + dy * dy >= 36;
+      if (!movedEnough) return;
+
+      const hoverSquare = getBoardSquareFromClientPos(e.clientX, e.clientY);
+      if (!current.active) {
+        setSelected(current.from);
+      }
+      setDragState({
+        ...current,
+        active: true,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        hoverSquare,
+      });
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      const current = dragStateRef.current;
+      if (current?.active) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 60);
+
+        const dropSquare = getBoardSquareFromClientPos(e.clientX, e.clientY);
+        if (
+          dropSquare &&
+          (dropSquare.row !== current.from.row || dropSquare.col !== current.from.col)
+        ) {
+          const applied = attemptMoveOrPremove(current.from, dropSquare);
+          if (!applied) {
+            setSelected(null);
+          }
+        }
+      }
+      setDragState(null);
+    };
+
+    const handlePointerCancel = () => {
+      setDragState(null);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
+    };
+  }, [isTrackingPointer, getBoardSquareFromClientPos, attemptMoveOrPremove]);
+
+  const handleSquarePointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    row: number,
+    col: number
+  ) => {
+    if (e.button !== 0 || !interactiveColor) return;
+    const piece = state.board[row][col];
+    if (!piece || piece.color !== interactiveColor) return;
+
+    setDragState({
+      from: { row, col },
+      piece,
+      startX: e.clientX,
+      startY: e.clientY,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      hoverSquare: { row, col },
+      active: false,
+    });
+  };
+
   const handleSquareClick = (row: number, col: number) => {
-    if (!canInteractNow) return;
+    if (suppressClickRef.current) return;
+    if (!canInteractNow && !canPremoveNow) return;
 
     const clickedPiece = state.board[row][col];
 
-    // If a piece is currently selected, check if clicked square is a legal destination
+    // If a piece is currently selected, try moving or setting a premove
     if (selected) {
       if (selected.row === row && selected.col === col) {
         setSelected(null);
         return;
       }
 
-      const matchingMoves = legalMovesForSelected.filter(
-        (m) => m.to.row === row && m.to.col === col
-      );
-
-      if (matchingMoves.length > 0) {
-        const hasPromotion = matchingMoves.some((m) => Boolean(m.promotion));
-        if (hasPromotion) {
-          setPendingPromotion({ from: selected, to: { row, col } });
-          return;
-        }
-        commitMove(matchingMoves[0], mode === 'wifi');
+      if (attemptMoveOrPremove(selected, { row, col })) {
         return;
       }
     }
 
-    // Select own piece on active turn
-    if (clickedPiece && clickedPiece.color === state.turn) {
+    // Select own piece (either active turn or premove color)
+    if (interactiveColor && clickedPiece && clickedPiece.color === interactiveColor) {
       setSelected({ row, col });
     } else {
       setSelected(null);
+      if (canPremoveNow && premove) {
+        setPremove(null);
+      }
     }
   };
 
   const handlePromotionChoice = (promoType: PromotionPieceType) => {
     if (!pendingPromotion) return;
+    if (pendingPromotion.isPremove) {
+      setPremove({
+        from: pendingPromotion.from,
+        to: pendingPromotion.to,
+        promotion: promoType,
+      });
+      setPendingPromotion(null);
+      setSelected(null);
+      return;
+    }
+
     const move = findMatchingLegalMove(
       state,
       pendingPromotion.from,
@@ -455,6 +718,8 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     if (mode === 'wifi' || aiThinking || snapshots.length === 0) return;
 
     setSelected(null);
+    setPremove(null);
+    setDragState(null);
     setPendingPromotion(null);
 
     if (mode === 'ai') {
@@ -488,6 +753,8 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     setState(createInitialChessState());
     setSnapshots([]);
     setSelected(null);
+    setPremove(null);
+    setDragState(null);
     setPendingPromotion(null);
     setAiThinking(false);
   };
@@ -498,6 +765,8 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     setState(createInitialChessState());
     setSnapshots([]);
     setSelected(null);
+    setPremove(null);
+    setDragState(null);
     setPendingPromotion(null);
     setAiThinking(false);
   };
@@ -914,6 +1183,17 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
         </div>
 
         <div className="flex items-center gap-2 ml-auto">
+          {premove && (
+            <button
+              type="button"
+              onClick={() => setPremove(null)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 ${panelRadius} bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/50 text-rose-200 text-xs font-semibold transition cursor-pointer`}
+              title="Ön hamleyi iptal et"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Ön Hamle İptal</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setFlipped((f) => !f)}
@@ -969,7 +1249,13 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
             }}
           >
             <div
-              className={`relative w-full h-full grid grid-cols-8 grid-rows-8 ${smallRadius} overflow-hidden border`}
+              ref={boardGridRef}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setSelected(null);
+                setPremove(null);
+              }}
+              className={`relative w-full h-full grid grid-cols-8 grid-rows-8 ${smallRadius} overflow-hidden border touch-none select-none`}
               style={{ borderColor: hexToRgba(theme.board.frameBorder, 0.75) }}
             >
               {displayRows.map((row, displayRIdx) =>
@@ -980,6 +1266,18 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                   const isLastMove =
                     (state.lastMove?.from.row === row && state.lastMove?.from.col === col) ||
                     (state.lastMove?.to.row === row && state.lastMove?.to.col === col);
+                  const isPremoveSquare =
+                    (premove?.from.row === row && premove?.from.col === col) ||
+                    (premove?.to.row === row && premove?.to.col === col);
+                  const isDragSource =
+                    dragState?.active &&
+                    dragState.from.row === row &&
+                    dragState.from.col === col;
+                  const isDragHover =
+                    dragState?.active &&
+                    dragState.hoverSquare?.row === row &&
+                    dragState.hoverSquare?.col === col &&
+                    (dragState.from.row !== row || dragState.from.col !== col);
                   const isKingCheckedSquare =
                     state.inCheck &&
                     piece?.type === 'K' &&
@@ -987,6 +1285,9 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
 
                   const legalTarget = legalMovesForSelected.find(
                     (m) => m.to.row === row && m.to.col === col
+                  );
+                  const premoveTarget = premoveTargetsForSelected.some(
+                    (t) => t.row === row && t.col === col
                   );
                   const isCaptureTarget = Boolean(
                     legalTarget && (legalTarget.captured || legalTarget.isEnPassant)
@@ -1012,19 +1313,28 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                       ? oppositeSquareColor
                       : '#cbd5e1';
 
+                  const canDragOrSelectPiece = Boolean(
+                    interactiveColor && piece && piece.color === interactiveColor
+                  );
+
                   return (
                     <button
                       key={`${row}-${col}`}
                       type="button"
+                      onPointerDown={(e) => handleSquarePointerDown(e, row, col)}
                       onClick={() => handleSquareClick(row, col)}
-                      className={`relative flex items-center justify-center w-full h-full transition-colors duration-100 focus:outline-none ${
-                        canInteractNow ? 'cursor-pointer' : 'cursor-default'
+                      className={`relative flex items-center justify-center w-full h-full transition-colors duration-100 focus:outline-none touch-none ${
+                        canDragOrSelectPiece
+                          ? 'cursor-grab active:cursor-grabbing'
+                          : canInteractNow || canPremoveNow
+                            ? 'cursor-pointer'
+                            : 'cursor-default'
                       }`}
                       style={{ backgroundColor: squareBgColor }}
                       aria-label={`${fileText}${rankText}`}
                     >
                       {/* Last move highlight */}
-                      {isLastMove && !isSelected && (
+                      {isLastMove && !isSelected && !isPremoveSquare && (
                         <>
                           <div
                             className="absolute inset-0 pointer-events-none"
@@ -1042,20 +1352,48 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                         </>
                       )}
 
+                      {/* Queued premove highlight */}
+                      {isPremoveSquare && (
+                        <div
+                          className="absolute inset-0 pointer-events-none"
+                          style={{
+                            backgroundColor: 'rgba(244, 63, 94, 0.42)',
+                            boxShadow: 'inset 0 0 0 2.5px rgba(251, 113, 133, 0.9)',
+                          }}
+                        />
+                      )}
+
+                      {/* Drag hover highlight */}
+                      {isDragHover && (
+                        <div
+                          className="absolute inset-0 pointer-events-none z-10"
+                          style={{
+                            boxShadow: `inset 0 0 0 3px ${
+                              canPremoveNow ? '#fb7185' : theme.board.highlight
+                            }`,
+                            backgroundColor: canPremoveNow
+                              ? 'rgba(244, 63, 94, 0.22)'
+                              : hexToRgba(theme.board.accent, 0.22),
+                          }}
+                        />
+                      )}
+
                       {/* Selected square highlight */}
                       {isSelected && (
                         <>
                           <div
                             className="absolute inset-0 pointer-events-none"
                             style={{
-                              backgroundColor: theme.board.accent,
-                              opacity: 0.46,
+                              backgroundColor: canPremoveNow ? '#f43f5e' : theme.board.accent,
+                              opacity: 0.42,
                             }}
                           />
                           <div
                             className="absolute inset-0 pointer-events-none"
                             style={{
-                              boxShadow: `inset 0 0 0 3px ${theme.board.highlight}`,
+                              boxShadow: `inset 0 0 0 3px ${
+                                canPremoveNow ? '#fda4af' : theme.board.highlight
+                              }`,
                             }}
                           />
                         </>
@@ -1091,7 +1429,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                         <div
                           key={`${piece.color}-${piece.type}`}
                           className={`relative z-10 w-full h-full flex items-center justify-center pointer-events-none transition-transform duration-150 ${
-                            isSelected ? 'scale-110 -translate-y-0.5' : ''
+                            isDragSource ? 'opacity-25 scale-90' : isSelected ? 'scale-110 -translate-y-0.5' : ''
                           } ${
                             isKingCheckedSquare ? 'animate-error-shake' : 'animate-piece-drop'
                           }`}
@@ -1124,11 +1462,37 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                           }}
                         />
                       )}
+
+                      {/* Premove target indicator */}
+                      {!legalTarget && premoveTarget && (
+                        <span
+                          className={`absolute z-10 w-[26%] h-[26%] ${
+                            theme.isPixel ? 'rounded-none' : 'rounded-full'
+                          } pointer-events-none`}
+                          style={{
+                            backgroundColor: 'rgba(244, 63, 94, 0.68)',
+                            boxShadow: '0 0 0 1.5px rgba(255, 255, 255, 0.45)',
+                          }}
+                        />
+                      )}
                     </button>
                   );
                 })
               )}
             </div>
+
+            {/* Floating Dragged Piece (Mouse + Touch) */}
+            {dragState?.active && (
+              <div
+                className="fixed z-50 pointer-events-none -translate-x-1/2 -translate-y-1/2 w-16 h-16 sm:w-20 sm:h-20 flex items-center justify-center drop-shadow-[0_10px_14px_rgba(0,0,0,0.6)]"
+                style={{
+                  left: dragState.clientX,
+                  top: dragState.clientY,
+                }}
+              >
+                <ChessPieceSvg piece={dragState.piece} className="w-full h-full" />
+              </div>
+            )}
 
             {/* Pawn Promotion Modal */}
             {pendingPromotion && (
@@ -1138,7 +1502,9 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                     className="text-base font-bold text-white mb-3"
                     style={{ fontFamily: theme.fontDisplay }}
                   >
-                    Piyon Terfisi Seçin
+                    {pendingPromotion.isPremove
+                      ? 'Ön Hamle Terfisi Seçin'
+                      : 'Piyon Terfisi Seçin'}
                   </h2>
                   <div className="grid grid-cols-4 gap-2">
                     {(['Q', 'R', 'B', 'N'] as PromotionPieceType[]).map((promo) => (
@@ -1150,7 +1516,13 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                       >
                         <div className="w-11 h-11 flex items-center justify-center">
                           <ChessPieceSvg
-                            piece={{ color: state.turn, type: promo }}
+                            piece={{
+                              color:
+                                pendingPromotion.isPremove && myControlledColor
+                                  ? myControlledColor
+                                  : state.turn,
+                              type: promo,
+                            }}
                             className="w-10 h-10"
                           />
                         </div>

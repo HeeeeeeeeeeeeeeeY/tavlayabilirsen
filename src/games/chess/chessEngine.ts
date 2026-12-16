@@ -1197,3 +1197,87 @@ export function chooseAIMove(state: ChessState, difficulty: AIDifficulty): Chess
 
   return bestMove;
 }
+
+/**
+ * Generates geometric premove destination squares for a piece regardless of current turn/blocking.
+ * Actual legality is validated when the opponent completes their move.
+ */
+export function getPremoveTargetsForSquare(board: Board, from: Coord): Coord[] {
+  const piece = board[from.row]?.[from.col];
+  if (!piece) return [];
+
+  const targets: Coord[] = [];
+  const add = (r: number, c: number) => {
+    if (inBounds(r, c) && (r !== from.row || c !== from.col)) {
+      targets.push({ row: r, col: c });
+    }
+  };
+
+  switch (piece.type) {
+    case 'P': {
+      const dir = piece.color === 'w' ? -1 : 1;
+      const startRow = piece.color === 'w' ? 6 : 1;
+      add(from.row + dir, from.col);
+      if (from.row === startRow) {
+        add(from.row + 2 * dir, from.col);
+      }
+      add(from.row + dir, from.col - 1);
+      add(from.row + dir, from.col + 1);
+      break;
+    }
+    case 'N': {
+      const deltas = [
+        [-2, -1],
+        [-2, 1],
+        [-1, -2],
+        [-1, 2],
+        [1, -2],
+        [1, 2],
+        [2, -1],
+        [2, 1],
+      ];
+      for (const [dr, dc] of deltas) {
+        add(from.row + dr, from.col + dc);
+      }
+      break;
+    }
+    case 'B':
+    case 'R':
+    case 'Q': {
+      const dirs: Array<[number, number]> = [];
+      if (piece.type === 'B' || piece.type === 'Q') {
+        dirs.push([-1, -1], [-1, 1], [1, -1], [1, 1]);
+      }
+      if (piece.type === 'R' || piece.type === 'Q') {
+        dirs.push([-1, 0], [1, 0], [0, -1], [0, 1]);
+      }
+      for (const [dr, dc] of dirs) {
+        let nr = from.row + dr;
+        let nc = from.col + dc;
+        while (inBounds(nr, nc)) {
+          add(nr, nc);
+          nr += dr;
+          nc += dc;
+        }
+      }
+      break;
+    }
+    case 'K': {
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr !== 0 || dc !== 0) {
+            add(from.row + dr, from.col + dc);
+          }
+        }
+      }
+      const homeRow = piece.color === 'w' ? 7 : 0;
+      if (from.row === homeRow && from.col === 4) {
+        add(homeRow, 6);
+        add(homeRow, 2);
+      }
+      break;
+    }
+  }
+
+  return targets;
+}
