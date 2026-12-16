@@ -7,8 +7,9 @@ import {
   Sparkles,
   Trophy,
   Undo2,
+  Wifi,
 } from 'lucide-react';
-import { MultiplayerController } from '../../types';
+import { MultiplayerController, NetMessage } from '../../types';
 import {
   Card,
   SUITS,
@@ -25,6 +26,27 @@ export interface SolitaireGameProps {
   mp?: MultiplayerController;
   onBackToHub: () => void;
   onOpenWifi?: () => void;
+}
+
+type SolitaireNetPayload =
+  | {
+      kind: 'start';
+      seed: number;
+      drawCount: 1 | 3;
+    }
+  | {
+      kind: 'progress';
+      foundationCount: number;
+      score: number;
+      moves: number;
+      finishTime: number | null;
+    };
+
+interface PeerRaceState {
+  foundationCount: number;
+  score: number;
+  moves: number;
+  finishTime: number | null;
 }
 
 type Selection =
@@ -54,8 +76,8 @@ function cloneTableau(t: Card[][]): Card[][] {
   return t.map((col) => col.map((c) => ({ ...c })));
 }
 
-function dealNewGame(): GameSnapshot {
-  const deck = shuffleDeck(createDeck(false));
+function dealNewGame(seed?: number): GameSnapshot {
+  const deck = shuffleDeck(createDeck(), seed);
   const tableau: Card[][] = [[], [], [], [], [], [], []];
   let idx = 0;
 
@@ -108,7 +130,11 @@ function formatTime(totalSec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export const SolitaireGame: React.FC<SolitaireGameProps> = ({ onBackToHub }) => {
+export const SolitaireGame: React.FC<SolitaireGameProps> = ({
+  mp,
+  onBackToHub,
+  onOpenWifi,
+}) => {
   const [game, setGame] = useState<GameSnapshot>(() => dealNewGame());
   const [history, setHistory] = useState<GameSnapshot[]>([]);
   const [drawCount, setDrawCount] = useState<1 | 3>(1);
@@ -116,7 +142,23 @@ export const SolitaireGame: React.FC<SolitaireGameProps> = ({ onBackToHub }) => 
   const [seconds, setSeconds] = useState(0);
   const [isAutoCompleting, setIsAutoCompleting] = useState(false);
   const [hintText, setHintText] = useState<string>('Kart seç ve hedefe dokun • Tekrar dokun/çift tıkla: Temele gönder');
+  const [activeSeed, setActiveSeed] = useState<number | null>(null);
+  const [peerProgress, setPeerProgress] = useState<PeerRaceState | null>(null);
   const autoRecycleGuardRef = useRef(0);
+  const activeSeedRef = useRef<number | null>(null);
+  const drawCountRef = useRef<1 | 3>(drawCount);
+  const lastProgressSentRef = useRef<string>('');
+  const wasConnectedHostRef = useRef<boolean>(false);
+  const latestProgressRef = useRef<PeerRaceState>({
+    foundationCount: 0,
+    score: 0,
+    moves: 0,
+    finishTime: null,
+  });
+
+  const isConnected = mp?.status === 'connected';
+  const isHost = Boolean(mp?.isHost);
+  drawCountRef.current = drawCount;
 
   const foundationCount = useMemo(
     () =>
@@ -159,15 +201,194 @@ export const SolitaireGame: React.FC<SolitaireGameProps> = ({ onBackToHub }) => 
     ]);
   }, []);
 
+  const applySeededGame = useCallback(
+    (seed: number, nextDrawCount?: 1 | 3, message?: string) => {
+      setIsAutoCompleting(false);
+      autoRecycleGuardRef.current = 0;
+      setGame(dealNewGame(seed));
+      setHistory([]);
+      setSelection(null);
+      setSeconds(0);
+      if (nextDrawCount) {
+        setDrawCount(nextDrawCount);
+        drawCountRef.current = nextDrawCount;
+      }
+      activeSeedRef.current = seed;
+      setActiveSeed(seed);
+      setPeerProgress(null);
+      lastProgressSentRef.current = '';
+      setHintText(message ?? 'Aynı deste yarış oyunu başladı! İyi şanslar!');
+    },
+    []
+  );
+
+  const startHostSeededRace = useCallback(
+    (message?: string) => {
+      if (!mp || mp.status !== 'connected' || !mp.isHost) return;
+      let seed = Math.floor(Math.random() * 1e9);
+      if (seed === activeSeedRef.current) {
+        seed = (seed + 1) % 1_000_000_000;
+      }
+      const nextDraw = drawCountRef.current;
+      applySeededGame(seed, nextDraw, message);
+      mp.send({
+        type: 'state',
+        gameId: 'solitaire',
+        payload: {
+          kind: 'start',
+          seed,
+          drawCount: nextDraw,
+        } satisfies SolitaireNetPayload,
+      });
+    },
+    [mp, applySeededGame]
+  );
+
   const handleNewGame = useCallback(() => {
+    if (isConnected && mp) {
+      if (mp.isHost) {
+        startHostSeededRace('Yeni yarış destesi dağıtıldı. İyi şanslar!');
+      } else {
+        mp.send({ type: 'restart', gameId: 'solitaire', payload: null });
+        setHintText('Host oyuncudan yeni deste başlatması istendi...');
+      }
+      return;
+    }
+
     setIsAutoCompleting(false);
     autoRecycleGuardRef.current = 0;
     setGame(dealNewGame());
     setHistory([]);
     setSelection(null);
     setSeconds(0);
+    activeSeedRef.current = null;
+    setActiveSeed(null);
     setHintText('Yeni oyun dağıtıldı. İyi şanslar!');
-  }, []);
+  }, [isConnected, mp, startHostSeededRace]);
+
+  latestProgressRef.current = {
+    foundationCount,
+    score: game.score,
+    moves: game.moves,
+    finishTime: isWon ? seconds : null,
+  };
+
+  // Host initializes a shared deterministic seed upon connecting
+  useEffect(() => {
+    if (!mp || !isConnected) {
+      wasConnectedHostRef.current = false;
+      setPeerProgress(null);
+      lastProgressSentRef.current = '';
+      return;
+    }
+
+    if (isHost && !wasConnectedHostRef.current) {
+      wasConnectedHostRef.current = true;
+      startHostSeededRace('WiFi yarışı başladı! Aynı deste dağıtıldı.');
+    }
+  }, [mp, isConnected, isHost, startHostSeededRace]);
+
+  // Send progress on every move / score / foundation change / completion
+  useEffect(() => {
+    if (!mp || !isConnected) return;
+
+    const progressPayload: SolitaireNetPayload = {
+      kind: 'progress',
+      foundationCount,
+      score: game.score,
+      moves: game.moves,
+      finishTime: isWon ? seconds : null,
+    };
+
+    const serialized = JSON.stringify(progressPayload);
+    if (serialized === lastProgressSentRef.current) return;
+    lastProgressSentRef.current = serialized;
+
+    mp.send({
+      type: 'state',
+      gameId: 'solitaire',
+      payload: progressPayload,
+    });
+  }, [mp, isConnected, foundationCount, game.score, game.moves, isWon, seconds]);
+
+  // Subscribe to opponent seed start, sync requests, restart requests, and progress
+  useEffect(() => {
+    if (!mp || !isConnected) return;
+
+    const unsub = mp.subscribe((msg: NetMessage) => {
+      if (msg.gameId !== 'solitaire') return;
+
+      if (
+        msg.type === 'meta' &&
+        msg.payload &&
+        (msg.payload as { kind?: string }).kind === 'sync-request'
+      ) {
+        if (mp.isHost && activeSeedRef.current !== null) {
+          mp.send({
+            type: 'state',
+            gameId: 'solitaire',
+            payload: {
+              kind: 'start',
+              seed: activeSeedRef.current,
+              drawCount: drawCountRef.current,
+            } satisfies SolitaireNetPayload,
+          });
+        }
+        mp.send({
+          type: 'state',
+          gameId: 'solitaire',
+          payload: {
+            kind: 'progress',
+            ...latestProgressRef.current,
+          } satisfies SolitaireNetPayload,
+        });
+        return;
+      }
+
+      if (msg.type === 'restart' && mp.isHost) {
+        startHostSeededRace('Rakip yeni yarış istedi, deste yenilendi!');
+        return;
+      }
+
+      if (msg.type === 'state' && msg.payload) {
+        const data = msg.payload as Partial<SolitaireNetPayload>;
+        if (data.kind === 'start' && typeof data.seed === 'number') {
+          const nextDraw: 1 | 3 = data.drawCount === 3 ? 3 : 1;
+          if (
+            activeSeedRef.current !== data.seed ||
+            drawCountRef.current !== nextDraw
+          ) {
+            applySeededGame(
+              data.seed,
+              nextDraw,
+              'Host ile aynı deste açıldı. Yarış başladı!'
+            );
+          }
+          return;
+        }
+
+        if (data.kind === 'progress' && typeof data.foundationCount === 'number') {
+          setPeerProgress({
+            foundationCount: Math.max(0, Math.min(52, data.foundationCount)),
+            score: typeof data.score === 'number' ? data.score : 0,
+            moves: typeof data.moves === 'number' ? data.moves : 0,
+            finishTime:
+              typeof data.finishTime === 'number' ? data.finishTime : null,
+          });
+        }
+      }
+    });
+
+    if (!mp.isHost) {
+      mp.send({
+        type: 'meta',
+        gameId: 'solitaire',
+        payload: { kind: 'sync-request' },
+      });
+    }
+
+    return unsub;
+  }, [mp, isConnected, applySeededGame, startHostSeededRace]);
 
   const handleUndo = useCallback(() => {
     if (isAutoCompleting || history.length === 0) return;
@@ -492,6 +713,16 @@ export const SolitaireGame: React.FC<SolitaireGameProps> = ({ onBackToHub }) => 
 
         {/* Stats & Controls */}
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          {!isConnected && onOpenWifi && (
+            <button
+              type="button"
+              onClick={onOpenWifi}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-semibold transition cursor-pointer"
+            >
+              <Wifi className="w-3.5 h-3.5" />
+              <span>WiFi / Online Yarış</span>
+            </button>
+          )}
           <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-black/30 border border-white/10 text-xs sm:text-sm">
             <span>
               Skor: <strong className="text-amber-300">{game.score}</strong>
@@ -536,6 +767,54 @@ export const SolitaireGame: React.FC<SolitaireGameProps> = ({ onBackToHub }) => 
 
       {/* Main Board */}
       <main className="flex-1 w-full max-w-5xl mx-auto px-2 sm:px-4 pb-6 flex flex-col gap-3">
+        {/* Opponent Race Progress Bar */}
+        {isConnected && mp && (
+          <section className="rounded-xl bg-black/35 border border-sky-400/35 px-3 py-2 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+              <span className="font-bold text-sky-200 truncate">
+                Rakip Yarışı ({mp.peerName || 'Rakip'})
+              </span>
+              {activeSeed !== null && (
+                <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-white/70 font-mono">
+                  #{activeSeed}
+                </span>
+              )}
+            </div>
+
+            <div className="flex-1 min-w-[160px] max-w-xs flex items-center gap-2">
+              <div className="flex-1 h-2 rounded-full bg-black/50 border border-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-300"
+                  style={{
+                    width: `${Math.round(
+                      ((peerProgress?.foundationCount ?? 0) / 52) * 100
+                    )}%`,
+                  }}
+                />
+              </div>
+              <span className="font-bold text-amber-300 tabular-nums shrink-0">
+                {peerProgress?.foundationCount ?? 0}/52
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              <span className="text-slate-200">
+                Skor:{' '}
+                <strong className="text-amber-300 tabular-nums">
+                  {peerProgress?.score ?? 0}
+                </strong>
+              </span>
+              {peerProgress?.finishTime !== null &&
+                peerProgress?.finishTime !== undefined && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 font-bold text-[11px] tabular-nums">
+                    Bitiş: {formatTime(peerProgress.finishTime)}
+                  </span>
+                )}
+            </div>
+          </section>
+        )}
+
         {/* Info / Auto-complete bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-black/20 border border-white/10 text-[11px] sm:text-xs text-emerald-100/85">
           <span>{hintText}</span>

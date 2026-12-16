@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -7,8 +7,9 @@ import {
   RotateCcw,
   Spade,
   Trophy,
+  Wifi,
 } from 'lucide-react';
-import { MultiplayerController } from '../../types';
+import { MultiplayerController, NetMessage } from '../../types';
 import {
   Card,
   Suit,
@@ -29,6 +30,7 @@ export interface CardGameComponentProps {
 
 type BatakMode = 'ihale' | 'kozmaca';
 type Phase = 'bidding' | 'chooseTrump' | 'playing' | 'trickPause' | 'roundEnd';
+type SeatNames = readonly [string, string, string, string];
 
 interface TrickPlay {
   player: number;
@@ -56,7 +58,14 @@ interface BatakState {
   statusText: string;
 }
 
-const PLAYER_NAMES = ['Sen', 'Can', 'Ece', 'Mert'] as const;
+type BatakMovePayload =
+  | { action: 'bid'; amount: number | 'pas' }
+  | { action: 'trump'; suit: Suit }
+  | { action: 'play'; cardId: string }
+  | { action: 'newRound'; mode?: BatakMode; reset?: boolean };
+
+const GAME_ID = 'batak';
+const OFFLINE_PLAYER_NAMES: SeatNames = ['Sen', 'Can', 'Ece', 'Mert'];
 const SUIT_ORDER: Record<Suit, number> = {
   spades: 0,
   hearts: 1,
@@ -69,6 +78,77 @@ const SUIT_NAMES: Record<Suit, string> = {
   diamonds: 'Karo',
   clubs: 'Sinek',
 };
+
+function isAiSeat(seat: number, isOnline: boolean): boolean {
+  return isOnline ? seat === 1 || seat === 3 : seat !== 0;
+}
+
+function isSuit(value: unknown): value is Suit {
+  return value === 'spades' || value === 'hearts' || value === 'diamonds' || value === 'clubs';
+}
+
+function isBatakMode(value: unknown): value is BatakMode {
+  return value === 'ihale' || value === 'kozmaca';
+}
+
+function isValidBatakState(value: unknown): value is BatakState {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<BatakState>;
+  return (
+    isBatakMode(candidate.mode) &&
+    typeof candidate.round === 'number' &&
+    typeof candidate.starter === 'number' &&
+    Array.isArray(candidate.hands) &&
+    candidate.hands.length === 4 &&
+    typeof candidate.phase === 'string' &&
+    typeof candidate.turn === 'number' &&
+    Array.isArray(candidate.bids) &&
+    candidate.bids.length === 4 &&
+    Array.isArray(candidate.passed) &&
+    candidate.passed.length === 4 &&
+    typeof candidate.highestBid === 'number' &&
+    Array.isArray(candidate.trick) &&
+    Array.isArray(candidate.tricksWon) &&
+    candidate.tricksWon.length === 4 &&
+    typeof candidate.trickNumber === 'number' &&
+    Array.isArray(candidate.totalScores) &&
+    candidate.totalScores.length === 4 &&
+    typeof candidate.statusText === 'string'
+  );
+}
+
+function parseMovePayload(value: unknown): BatakMovePayload | null {
+  if (!value || typeof value !== 'object') return null;
+  const obj = value as Record<string, unknown>;
+  switch (obj.action) {
+    case 'bid':
+      if (obj.amount === 'pas' || (typeof obj.amount === 'number' && Number.isInteger(obj.amount))) {
+        return { action: 'bid', amount: obj.amount };
+      }
+      return null;
+    case 'trump':
+      if (isSuit(obj.suit)) {
+        return { action: 'trump', suit: obj.suit };
+      }
+      return null;
+    case 'play':
+      if (typeof obj.cardId === 'string' && obj.cardId.length > 0) {
+        return { action: 'play', cardId: obj.cardId };
+      }
+      return null;
+    case 'newRound':
+      if (obj.mode !== undefined && !isBatakMode(obj.mode)) {
+        return null;
+      }
+      return {
+        action: 'newRound',
+        mode: obj.mode,
+        reset: typeof obj.reset === 'boolean' ? obj.reset : undefined,
+      };
+    default:
+      return null;
+  }
+}
 
 function sortHand(cards: Card[]): Card[] {
   return [...cards].sort((a, b) => {
@@ -94,6 +174,7 @@ function createInitialState(
   round = 1,
   starter = 0,
   totalScores: [number, number, number, number] = [0, 0, 0, 0],
+  names: SeatNames = OFFLINE_PLAYER_NAMES,
   customText?: string,
 ): BatakState {
   const hands = dealBatakHands();
@@ -119,8 +200,8 @@ function createInitialState(
     statusText:
       customText ??
       (isKozMaca
-        ? `Koz Maça — ${PLAYER_NAMES[starter]} ilk kartı atıyor.`
-        : `İhale başladı — Sıra ${PLAYER_NAMES[starter]} oyuncusunda.`),
+        ? `Koz Maça — ${names[starter]} ilk kartı atıyor.`
+        : `İhale başladı — Sıra ${names[starter]} oyuncusunda.`),
   };
 }
 
@@ -276,100 +357,141 @@ function nextActiveBidder(passed: [boolean, boolean, boolean, boolean], from: nu
   return from;
 }
 
-export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => {
-  const [mode, setMode] = useState<BatakMode>('ihale');
-  const [state, setState] = useState<BatakState>(() => createInitialState('ihale', 1, 0));
+export const BatakGame: React.FC<CardGameComponentProps> = ({
+  mp,
+  onBackToHub,
+  onOpenWifi,
+}) => {
+  const isOnline = mp.status === 'connected';
+  const isAuthoritative = !isOnline || mp.isHost;
+  const isGuest = isOnline && !mp.isHost;
+  const mySeat: 0 | 2 = isGuest ? 2 : 0;
 
-  const applyBid = useCallback((player: number, choice: number | 'pas') => {
-    setState((prev) => {
-      if (prev.phase !== 'bidding' || prev.turn !== player) return prev;
+  const playerNames: SeatNames = useMemo(() => {
+    if (!isOnline) return OFFLINE_PLAYER_NAMES;
+    return [
+      mp.isHost ? (mp.myName || 'Sen') : (mp.peerName || 'Ev Sahibi'),
+      'Bot Can',
+      mp.isHost ? (mp.peerName || 'Misafir') : (mp.myName || 'Sen'),
+      'Bot Ece',
+    ] as const;
+  }, [isOnline, mp.isHost, mp.myName, mp.peerName]);
 
-      const nextBids = [...prev.bids] as BatakState['bids'];
-      const nextPassed = [...prev.passed] as BatakState['passed'];
-      let nextHighest = prev.highestBid;
-      let nextBidder = prev.highestBidder;
+  const [state, setState] = useState<BatakState>(() =>
+    createInitialState('ihale', 1, 0, [0, 0, 0, 0], playerNames),
+  );
 
-      if (choice === 'pas') {
-        nextBids[player] = 'pas';
-        nextPassed[player] = true;
-      } else {
-        if (choice < 4 || choice > 13 || choice <= prev.highestBid) return prev;
-        nextBids[player] = choice;
-        nextHighest = choice;
-        nextBidder = player;
-      }
+  const mpRef = useRef(mp);
+  mpRef.current = mp;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const playerNamesRef = useRef(playerNames);
+  playerNamesRef.current = playerNames;
+  const prevOnlineRef = useRef(isOnline);
 
-      const passCount = nextPassed.filter(Boolean).length;
+  const applyBid = useCallback(
+    (player: number, choice: number | 'pas') => {
+      setState((prev) => {
+        if (prev.phase !== 'bidding' || prev.turn !== player) return prev;
 
-      // Everyone passed -> redeal
-      if (passCount === 4) {
-        const nextStarter = (prev.starter + 1) % 4;
-        return createInitialState(
-          prev.mode,
-          prev.round,
-          nextStarter,
-          prev.totalScores,
-          'Herkes pas dedi, kartlar yeniden dağıtıldı!',
-        );
-      }
+        const names = playerNamesRef.current;
+        const nextBids = [...prev.bids] as BatakState['bids'];
+        const nextPassed = [...prev.passed] as BatakState['passed'];
+        let nextHighest = prev.highestBid;
+        let nextBidder = prev.highestBidder;
 
-      // Bidding finished if max bid 13 reached OR 3 players passed and 1 bidder remains
-      if (nextHighest === 13 || (passCount === 3 && nextBidder !== null)) {
-        const winner = nextBidder!;
-        if (winner === 0) {
+        if (choice === 'pas') {
+          nextBids[player] = 'pas';
+          nextPassed[player] = true;
+        } else {
+          if (choice < 4 || choice > 13 || choice <= prev.highestBid) return prev;
+          nextBids[player] = choice;
+          nextHighest = choice;
+          nextBidder = player;
+        }
+
+        const passCount = nextPassed.filter(Boolean).length;
+
+        // Everyone passed -> redeal
+        if (passCount === 4) {
+          const nextStarter = (prev.starter + 1) % 4;
+          return createInitialState(
+            prev.mode,
+            prev.round,
+            nextStarter,
+            prev.totalScores,
+            names,
+            'Herkes pas dedi, kartlar yeniden dağıtıldı!',
+          );
+        }
+
+        // Bidding finished if max bid 13 reached OR 3 players passed and 1 bidder remains
+        if (nextHighest === 13 || (passCount === 3 && nextBidder !== null)) {
+          const winner = nextBidder!;
+          if (!isAiSeat(winner, isOnline)) {
+            return {
+              ...prev,
+              bids: nextBids,
+              passed: nextPassed,
+              highestBid: nextHighest,
+              highestBidder: winner,
+              phase: 'chooseTrump',
+              turn: winner,
+              statusText: isOnline
+                ? `${names[winner]} ${nextHighest} ile ihaleyi kazandı! Koz rengini seçiyor.`
+                : `İhaleyi ${nextHighest} ile kazandın! Koz rengini seç.`,
+            };
+          }
+          const aiSuit = chooseAiBestTrump(prev.hands[winner]).suit;
           return {
             ...prev,
             bids: nextBids,
             passed: nextPassed,
             highestBid: nextHighest,
             highestBidder: winner,
-            phase: 'chooseTrump',
-            turn: 0,
-            statusText: `İhaleyi ${nextHighest} ile kazandın! Koz rengini seç.`,
+            trump: aiSuit,
+            phase: 'playing',
+            turn: winner,
+            statusText: `${names[winner]} ${nextHighest} ile ihaleyi aldı. Koz: ${SUIT_NAMES[aiSuit]} ${suitSymbol(aiSuit)}.`,
           };
         }
-        const aiSuit = chooseAiBestTrump(prev.hands[winner]).suit;
+
+        const nextTurn = nextActiveBidder(nextPassed, player);
         return {
           ...prev,
           bids: nextBids,
           passed: nextPassed,
           highestBid: nextHighest,
-          highestBidder: winner,
-          trump: aiSuit,
-          phase: 'playing',
-          turn: winner,
-          statusText: `${PLAYER_NAMES[winner]} ${nextHighest} ile ihaleyi aldı. Koz: ${SUIT_NAMES[aiSuit]} ${suitSymbol(aiSuit)}.`,
+          highestBidder: nextBidder,
+          turn: nextTurn,
+          statusText:
+            choice === 'pas'
+              ? `${names[player]} pas dedi. Sıra ${names[nextTurn]}.`
+              : `${names[player]} ${choice} dedi. Sıra ${names[nextTurn]}.`,
         };
-      }
+      });
+    },
+    [isOnline],
+  );
 
-      const nextTurn = nextActiveBidder(nextPassed, player);
-      return {
-        ...prev,
-        bids: nextBids,
-        passed: nextPassed,
-        highestBid: nextHighest,
-        highestBidder: nextBidder,
-        turn: nextTurn,
-        statusText:
-          choice === 'pas'
-            ? `${PLAYER_NAMES[player]} pas dedi. Sıra ${PLAYER_NAMES[nextTurn]}.`
-            : `${PLAYER_NAMES[player]} ${choice} dedi. Sıra ${PLAYER_NAMES[nextTurn]}.`,
-      };
-    });
-  }, []);
-
-  const handleSelectTrump = useCallback((suit: Suit) => {
-    setState((prev) => {
-      if (prev.phase !== 'chooseTrump' || prev.highestBidder !== 0) return prev;
-      return {
-        ...prev,
-        trump: suit,
-        phase: 'playing',
-        turn: 0,
-        statusText: `Koz ${SUIT_NAMES[suit]} (${suitSymbol(suit)}) seçildi. İlk kartı sen at!`,
-      };
-    });
-  }, []);
+  const applySelectTrump = useCallback(
+    (player: number, suit: Suit) => {
+      setState((prev) => {
+        if (prev.phase !== 'chooseTrump' || prev.highestBidder !== player) return prev;
+        const names = playerNamesRef.current;
+        return {
+          ...prev,
+          trump: suit,
+          phase: 'playing',
+          turn: player,
+          statusText: isOnline
+            ? `Koz ${SUIT_NAMES[suit]} (${suitSymbol(suit)}) seçildi. İlk kartı ${names[player]} atıyor.`
+            : `Koz ${SUIT_NAMES[suit]} (${suitSymbol(suit)}) seçildi. İlk kartı sen at!`,
+        };
+      });
+    },
+    [isOnline],
+  );
 
   const applyPlay = useCallback((player: number, cardId: string) => {
     setState((prev) => {
@@ -381,6 +503,7 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
       const legal = getLegalCards(hand, prev.trick, prev.trump);
       if (!legal.some((c) => c.id === cardId)) return prev;
 
+      const names = playerNamesRef.current;
       const nextHands = prev.hands.map((h, idx) =>
         idx === player ? h.filter((c) => c.id !== cardId) : h,
       ) as BatakState['hands'];
@@ -394,7 +517,7 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
           hands: nextHands,
           trick: nextTrick,
           turn: nextTurn,
-          statusText: `${PLAYER_NAMES[player]} ${card.rank}${suitSymbol(card.suit)} attı. Sıra ${PLAYER_NAMES[nextTurn]}.`,
+          statusText: `${names[player]} ${card.rank}${suitSymbol(card.suit)} attı. Sıra ${names[nextTurn]}.`,
         };
       }
 
@@ -405,14 +528,124 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
         trick: nextTrick,
         trickWinner: winner,
         phase: 'trickPause',
-        statusText: `Eli ${PLAYER_NAMES[winner]} aldı!`,
+        statusText: `Eli ${names[winner]} aldı!`,
       };
     });
   }, []);
 
-  // Resolve completed 4-card trick after pause
+  // Reset into a clean online table when transitioning to connected, or ask Host for sync as Guest
   useEffect(() => {
-    if (state.phase !== 'trickPause' || state.trickWinner === null) return;
+    const wasOnline = prevOnlineRef.current;
+    prevOnlineRef.current = isOnline;
+
+    if (!isOnline) return;
+
+    if (!wasOnline && mp.isHost) {
+      setState((prev) =>
+        createInitialState(prev.mode, 1, 0, [0, 0, 0, 0], playerNamesRef.current),
+      );
+      return;
+    }
+
+    if (!mp.isHost) {
+      mpRef.current.send({
+        type: 'meta',
+        gameId: GAME_ID,
+        payload: { action: 'sync' },
+      });
+    }
+  }, [isOnline, mp.isHost]);
+
+  // Host broadcasts every meaningful state snapshot to Guest
+  useEffect(() => {
+    if (!isOnline || !mp.isHost) return;
+    mpRef.current.send({
+      type: 'state',
+      gameId: GAME_ID,
+      payload: state,
+    });
+  }, [state, isOnline, mp.isHost]);
+
+  // Multiplayer message subscription
+  useEffect(() => {
+    if (!isOnline) return;
+
+    const unsub = mpRef.current.subscribe((msg: NetMessage) => {
+      if (msg.gameId !== GAME_ID) return;
+
+      if (!mp.isHost) {
+        if (msg.type === 'state' && isValidBatakState(msg.payload)) {
+          setState(msg.payload);
+        }
+        return;
+      }
+
+      // Host authoritative handling of Guest messages
+      if (msg.type === 'meta') {
+        const meta = msg.payload as { action?: unknown } | null;
+        if (meta && meta.action === 'sync') {
+          mpRef.current.send({
+            type: 'state',
+            gameId: GAME_ID,
+            payload: stateRef.current,
+          });
+        }
+        return;
+      }
+
+      if (msg.type === 'restart') {
+        setState((prev) =>
+          createInitialState(prev.mode, 1, 0, [0, 0, 0, 0], playerNamesRef.current),
+        );
+        return;
+      }
+
+      if (msg.type === 'move') {
+        const move = parseMovePayload(msg.payload);
+        if (!move) return;
+
+        switch (move.action) {
+          case 'bid':
+            applyBid(2, move.amount);
+            break;
+          case 'trump':
+            applySelectTrump(2, move.suit);
+            break;
+          case 'play':
+            applyPlay(2, move.cardId);
+            break;
+          case 'newRound':
+            setState((prev) => {
+              const targetMode = move.mode ?? prev.mode;
+              if (move.reset) {
+                return createInitialState(
+                  targetMode,
+                  1,
+                  0,
+                  [0, 0, 0, 0],
+                  playerNamesRef.current,
+                );
+              }
+              if (prev.phase !== 'roundEnd') return prev;
+              return createInitialState(
+                targetMode,
+                prev.round + 1,
+                (prev.starter + 1) % 4,
+                prev.totalScores,
+                playerNamesRef.current,
+              );
+            });
+            break;
+        }
+      }
+    });
+
+    return unsub;
+  }, [isOnline, mp.isHost, applyBid, applySelectTrump, applyPlay]);
+
+  // Resolve completed 4-card trick after pause (Host or offline only)
+  useEffect(() => {
+    if (!isAuthoritative || state.phase !== 'trickPause' || state.trickWinner === null) return;
     const timer = window.setTimeout(() => {
       setState((prev) => {
         if (prev.phase !== 'trickPause' || prev.trickWinner === null) return prev;
@@ -450,6 +683,7 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
           };
         }
 
+        const names = playerNamesRef.current;
         return {
           ...prev,
           trick: [],
@@ -458,17 +692,19 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
           trickNumber: prev.trickNumber + 1,
           phase: 'playing',
           turn: winner,
-          statusText: `${prev.trickNumber + 1}. El — ${PLAYER_NAMES[winner]} başlıyor.`,
+          statusText: `${prev.trickNumber + 1}. El — ${names[winner]} başlıyor.`,
         };
       });
     }, 950);
 
     return () => window.clearTimeout(timer);
-  }, [state.phase, state.trickWinner]);
+  }, [isAuthoritative, state.phase, state.trickWinner]);
 
-  // AI bidding / playing turns
+  // AI bidding / playing turns (Host or offline only; online only for seats 1 and 3)
   useEffect(() => {
-    if (state.phase === 'bidding' && state.turn !== 0) {
+    if (!isAuthoritative || !isAiSeat(state.turn, isOnline)) return;
+
+    if (state.phase === 'bidding') {
       const timer = window.setTimeout(() => {
         const bidChoice = decideAiBid(state.hands[state.turn], state.highestBid);
         applyBid(state.turn, bidChoice);
@@ -476,21 +712,32 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
       return () => window.clearTimeout(timer);
     }
 
-    if (state.phase === 'playing' && state.turn !== 0 && state.trump) {
+    if (state.phase === 'playing' && state.trump) {
       const timer = window.setTimeout(() => {
         const card = chooseAiCard(state.hands[state.turn], state.trick, state.trump!);
         applyPlay(state.turn, card.id);
       }, 650);
       return () => window.clearTimeout(timer);
     }
-  }, [state.phase, state.turn, state.hands, state.highestBid, state.trick, state.trump, applyBid, applyPlay]);
+  }, [
+    isAuthoritative,
+    isOnline,
+    state.phase,
+    state.turn,
+    state.hands,
+    state.highestBid,
+    state.trick,
+    state.trump,
+    applyBid,
+    applyPlay,
+  ]);
 
   const legalCardIds = useMemo(() => {
-    if (state.phase !== 'playing' || state.turn !== 0 || !state.trump) {
+    if (state.phase !== 'playing' || state.turn !== mySeat || !state.trump) {
       return new Set<string>();
     }
-    return new Set(getLegalCards(state.hands[0], state.trick, state.trump).map((c) => c.id));
-  }, [state.phase, state.turn, state.trump, state.hands, state.trick]);
+    return new Set(getLegalCards(state.hands[mySeat], state.trick, state.trump).map((c) => c.id));
+  }, [state.phase, state.turn, state.trump, state.hands, state.trick, mySeat]);
 
   const trickCardByPlayer = useMemo(() => {
     const map = new Map<number, Card>();
@@ -500,23 +747,113 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
     return map;
   }, [state.trick]);
 
+  const handleBidAction = (amount: number | 'pas') => {
+    if (state.phase !== 'bidding' || state.turn !== mySeat) return;
+    if (isGuest) {
+      mp.send({
+        type: 'move',
+        gameId: GAME_ID,
+        payload: { action: 'bid', amount },
+      });
+      return;
+    }
+    applyBid(mySeat, amount);
+  };
+
+  const handleTrumpAction = (suit: Suit) => {
+    if (state.phase !== 'chooseTrump' || state.highestBidder !== mySeat) return;
+    if (isGuest) {
+      mp.send({
+        type: 'move',
+        gameId: GAME_ID,
+        payload: { action: 'trump', suit },
+      });
+      return;
+    }
+    applySelectTrump(mySeat, suit);
+  };
+
+  const handlePlayAction = (cardId: string) => {
+    if (state.phase !== 'playing' || state.turn !== mySeat) return;
+    if (!legalCardIds.has(cardId)) return;
+    if (isGuest) {
+      mp.send({
+        type: 'move',
+        gameId: GAME_ID,
+        payload: { action: 'play', cardId },
+      });
+      return;
+    }
+    applyPlay(mySeat, cardId);
+  };
+
   const handleModeChange = (nextMode: BatakMode) => {
-    setMode(nextMode);
-    setState(createInitialState(nextMode, 1, 0, [0, 0, 0, 0]));
+    if (isGuest) {
+      mp.send({
+        type: 'move',
+        gameId: GAME_ID,
+        payload: { action: 'newRound', mode: nextMode, reset: true },
+      });
+      return;
+    }
+    setState(createInitialState(nextMode, 1, 0, [0, 0, 0, 0], playerNames));
+  };
+
+  const handleReset = () => {
+    if (isGuest) {
+      mp.send({
+        type: 'move',
+        gameId: GAME_ID,
+        payload: { action: 'newRound', mode: state.mode, reset: true },
+      });
+      return;
+    }
+    setState((prev) =>
+      createInitialState(prev.mode, 1, 0, [0, 0, 0, 0], playerNames),
+    );
   };
 
   const handleNextRound = () => {
+    if (isGuest) {
+      if (state.phase !== 'roundEnd') return;
+      mp.send({
+        type: 'move',
+        gameId: GAME_ID,
+        payload: { action: 'newRound', mode: state.mode },
+      });
+      return;
+    }
     setState((prev) =>
       createInitialState(
         prev.mode,
         prev.round + 1,
         (prev.starter + 1) % 4,
         prev.totalScores,
+        playerNames,
       ),
     );
   };
 
   const minNextBid = Math.max(4, state.highestBid + 1);
+  const bottomSeat = mySeat;
+  const rightSeat = (mySeat + 1) % 4;
+  const topSeat = (mySeat + 2) % 4;
+  const leftSeat = (mySeat + 3) % 4;
+
+  const renderClosedCardsIndicator = (count: number) => {
+    const visible = Math.min(count, 4);
+    if (visible <= 0) return null;
+    return (
+      <div className="flex items-center" aria-hidden="true">
+        {Array.from({ length: visible }, (_, i) => (
+          <span
+            key={i}
+            className="w-2.5 h-3.5 rounded-[2px] bg-gradient-to-br from-emerald-900 to-slate-950 border border-amber-300/40 -ml-1 first:ml-0 shadow-sm"
+          />
+        ))}
+      </div>
+    );
+  };
 
   return (
     <div className="min-h-dvh flex flex-col bg-slate-950 text-slate-100 safe-top safe-bottom">
@@ -537,6 +874,21 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
               {state.round}. El
             </span>
           </h1>
+          {isOnline ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-[11px] sm:text-xs font-semibold">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span>Online Masa: 2 Oyuncu + 2 AI</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenWifi}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-sky-300 text-xs font-semibold transition cursor-pointer"
+            >
+              <Wifi className="w-3.5 h-3.5" />
+              <span>WiFi / Online</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2">
@@ -545,7 +897,7 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
               type="button"
               onClick={() => handleModeChange('ihale')}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                mode === 'ihale'
+                state.mode === 'ihale'
                   ? 'bg-amber-500 text-slate-950'
                   : 'text-slate-400 hover:text-white'
               }`}
@@ -557,7 +909,7 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
               type="button"
               onClick={() => handleModeChange('kozmaca')}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                mode === 'kozmaca'
+                state.mode === 'kozmaca'
                   ? 'bg-emerald-600 text-white'
                   : 'text-slate-400 hover:text-white'
               }`}
@@ -569,7 +921,7 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
 
           <button
             type="button"
-            onClick={() => setState(createInitialState(mode, 1, 0, [0, 0, 0, 0]))}
+            onClick={handleReset}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold transition cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -581,16 +933,16 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
       {/* Info Bar: Scores, Trump, Trick */}
       <div className="px-3 py-2 bg-slate-900/80 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 flex-wrap">
-          {PLAYER_NAMES.map((name, idx) => (
+          {playerNames.map((name, idx) => (
             <div
-              key={name}
+              key={`${idx}-${name}`}
               className={`px-2 py-1 rounded-md border flex items-center gap-1.5 ${
                 state.turn === idx && state.phase !== 'roundEnd'
                   ? 'border-amber-400 bg-amber-500/15'
                   : 'border-slate-800 bg-slate-900'
               }`}
             >
-              <span className={idx === 0 ? 'font-bold text-emerald-300' : 'text-slate-300'}>
+              <span className={idx === mySeat ? 'font-bold text-emerald-300' : 'text-slate-300'}>
                 {name}
               </span>
               <span className="font-bold text-amber-300">{state.totalScores[idx]}</span>
@@ -604,7 +956,7 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
         <div className="flex items-center gap-2">
           {state.mode === 'ihale' && state.highestBidder !== null && (
             <span className="px-2 py-1 rounded-md bg-slate-800 border border-slate-700 text-amber-200">
-              İhale: <strong>{PLAYER_NAMES[state.highestBidder]} ({state.highestBid})</strong>
+              İhale: <strong>{playerNames[state.highestBidder]} ({state.highestBid})</strong>
             </span>
           )}
           <span className="px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 font-bold flex items-center gap-1">
@@ -625,43 +977,47 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
 
       {/* Felt Table */}
       <main className="flex-1 felt-table flex flex-col justify-between p-2.5 sm:p-4 overflow-hidden">
-        {/* Top Opponent (Ece - 2) */}
+        {/* Top Opponent ((mySeat + 2) % 4) */}
         <div className="flex flex-col items-center gap-1">
           <div className="flex items-center gap-1.5 text-xs">
             <span
-              className={`px-2 py-0.5 rounded-full font-semibold ${
-                state.turn === 2 && state.phase !== 'roundEnd'
+              className={`px-2 py-0.5 rounded-full font-semibold inline-flex items-center gap-1.5 ${
+                state.turn === topSeat && state.phase !== 'roundEnd'
                   ? 'bg-amber-400 text-slate-950'
                   : 'bg-slate-900/75 text-slate-200'
               }`}
             >
-              {PLAYER_NAMES[2]} • {state.hands[2].length} kart
+              <span>{playerNames[topSeat]} • {state.hands[topSeat].length} kart</span>
+              {renderClosedCardsIndicator(state.hands[topSeat].length)}
             </span>
-            {state.bids[2] !== null && state.phase === 'bidding' && (
+            {state.bids[topSeat] !== null && state.phase === 'bidding' && (
               <span className="px-2 py-0.5 rounded-full bg-slate-900 text-amber-300 text-[11px]">
-                {state.bids[2] === 'pas' ? 'Pas' : state.bids[2]}
+                {state.bids[topSeat] === 'pas' ? 'Pas' : state.bids[topSeat]}
               </span>
             )}
           </div>
         </div>
 
-        {/* Middle Arena: Left (3), Center Trick (4 slots), Right (1) */}
+        {/* Middle Arena: Left ((mySeat + 3) % 4), Center Trick (4 slots), Right ((mySeat + 1) % 4) */}
         <div className="my-auto flex items-center justify-between gap-2 sm:gap-4 max-w-3xl w-full mx-auto py-2">
-          {/* Left Player (Mert - 3) */}
+          {/* Left Player */}
           <div className="flex flex-col items-center gap-1 min-w-[54px] sm:min-w-[80px]">
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] font-semibold text-center ${
-                state.turn === 3 && state.phase !== 'roundEnd'
+                state.turn === leftSeat && state.phase !== 'roundEnd'
                   ? 'bg-amber-400 text-slate-950'
                   : 'bg-slate-900/75 text-slate-200'
               }`}
             >
-              {PLAYER_NAMES[3]}
+              {playerNames[leftSeat]}
             </span>
-            <span className="text-[10px] text-emerald-100/70">{state.hands[3].length} kart</span>
-            {state.bids[3] !== null && state.phase === 'bidding' && (
+            <div className="flex items-center gap-1">
+              {renderClosedCardsIndicator(state.hands[leftSeat].length)}
+              <span className="text-[10px] text-emerald-100/70">{state.hands[leftSeat].length} kart</span>
+            </div>
+            {state.bids[leftSeat] !== null && state.phase === 'bidding' && (
               <span className="px-1.5 py-0.5 rounded bg-slate-900 text-amber-300 text-[10px]">
-                {state.bids[3] === 'pas' ? 'Pas' : state.bids[3]}
+                {state.bids[leftSeat] === 'pas' ? 'Pas' : state.bids[leftSeat]}
               </span>
             )}
           </div>
@@ -670,13 +1026,13 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
           <div className="flex-1 flex flex-col items-center gap-2">
             <div className="grid grid-cols-3 grid-rows-3 gap-1.5 sm:gap-2 items-center justify-items-center bg-emerald-950/35 border border-emerald-400/20 rounded-2xl p-2.5 sm:p-4 shadow-inner">
               <div />
-              {/* Top (2) */}
+              {/* Top slot */}
               <div className="flex items-center justify-center min-w-[46px] min-h-[66px]">
-                {trickCardByPlayer.get(2) ? (
+                {trickCardByPlayer.get(topSeat) ? (
                   <PlayingCard
-                    card={trickCardByPlayer.get(2)}
+                    card={trickCardByPlayer.get(topSeat)}
                     small
-                    selected={state.trickWinner === 2}
+                    selected={state.trickWinner === topSeat}
                   />
                 ) : (
                   <div className="w-11 h-16 rounded-lg border border-dashed border-emerald-400/25" />
@@ -684,13 +1040,13 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
               </div>
               <div />
 
-              {/* Left (3) */}
+              {/* Left slot */}
               <div className="flex items-center justify-center min-w-[46px] min-h-[66px]">
-                {trickCardByPlayer.get(3) ? (
+                {trickCardByPlayer.get(leftSeat) ? (
                   <PlayingCard
-                    card={trickCardByPlayer.get(3)}
+                    card={trickCardByPlayer.get(leftSeat)}
                     small
-                    selected={state.trickWinner === 3}
+                    selected={state.trickWinner === leftSeat}
                   />
                 ) : (
                   <div className="w-11 h-16 rounded-lg border border-dashed border-emerald-400/25" />
@@ -712,13 +1068,13 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
                 )}
               </div>
 
-              {/* Right (1) */}
+              {/* Right slot */}
               <div className="flex items-center justify-center min-w-[46px] min-h-[66px]">
-                {trickCardByPlayer.get(1) ? (
+                {trickCardByPlayer.get(rightSeat) ? (
                   <PlayingCard
-                    card={trickCardByPlayer.get(1)}
+                    card={trickCardByPlayer.get(rightSeat)}
                     small
-                    selected={state.trickWinner === 1}
+                    selected={state.trickWinner === rightSeat}
                   />
                 ) : (
                   <div className="w-11 h-16 rounded-lg border border-dashed border-emerald-400/25" />
@@ -726,13 +1082,13 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
               </div>
 
               <div />
-              {/* Bottom (0 - Sen) */}
+              {/* Bottom slot (mySeat) */}
               <div className="flex items-center justify-center min-w-[46px] min-h-[66px]">
-                {trickCardByPlayer.get(0) ? (
+                {trickCardByPlayer.get(bottomSeat) ? (
                   <PlayingCard
-                    card={trickCardByPlayer.get(0)}
+                    card={trickCardByPlayer.get(bottomSeat)}
                     small
-                    selected={state.trickWinner === 0}
+                    selected={state.trickWinner === bottomSeat}
                   />
                 ) : (
                   <div className="w-11 h-16 rounded-lg border border-dashed border-emerald-400/25" />
@@ -746,28 +1102,31 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
             </div>
           </div>
 
-          {/* Right Player (Can - 1) */}
+          {/* Right Player */}
           <div className="flex flex-col items-center gap-1 min-w-[54px] sm:min-w-[80px]">
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] font-semibold text-center ${
-                state.turn === 1 && state.phase !== 'roundEnd'
+                state.turn === rightSeat && state.phase !== 'roundEnd'
                   ? 'bg-amber-400 text-slate-950'
                   : 'bg-slate-900/75 text-slate-200'
               }`}
             >
-              {PLAYER_NAMES[1]}
+              {playerNames[rightSeat]}
             </span>
-            <span className="text-[10px] text-emerald-100/70">{state.hands[1].length} kart</span>
-            {state.bids[1] !== null && state.phase === 'bidding' && (
+            <div className="flex items-center gap-1">
+              {renderClosedCardsIndicator(state.hands[rightSeat].length)}
+              <span className="text-[10px] text-emerald-100/70">{state.hands[rightSeat].length} kart</span>
+            </div>
+            {state.bids[rightSeat] !== null && state.phase === 'bidding' && (
               <span className="px-1.5 py-0.5 rounded bg-slate-900 text-amber-300 text-[10px]">
-                {state.bids[1] === 'pas' ? 'Pas' : state.bids[1]}
+                {state.bids[rightSeat] === 'pas' ? 'Pas' : state.bids[rightSeat]}
               </span>
             )}
           </div>
         </div>
 
-        {/* Bidding Controls or Trump Picker */}
-        {state.phase === 'bidding' && state.turn === 0 && (
+        {/* Bidding Controls */}
+        {state.phase === 'bidding' && state.turn === mySeat && (
           <div className="mx-auto mb-2 max-w-md w-full bg-slate-900/95 border border-amber-400/50 rounded-2xl p-3 shadow-xl animate-pop">
             <div className="text-xs font-bold text-amber-300 mb-2 text-center">
               İhale Teklifin (Mevcut: {state.highestBid > 0 ? state.highestBid : 'Yok'})
@@ -775,7 +1134,7 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
             <div className="flex flex-wrap justify-center gap-1.5">
               <button
                 type="button"
-                onClick={() => applyBid(0, 'pas')}
+                onClick={() => handleBidAction('pas')}
                 className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
               >
                 Pas
@@ -785,7 +1144,7 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
                   <button
                     key={val}
                     type="button"
-                    onClick={() => applyBid(0, val)}
+                    onClick={() => handleBidAction(val)}
                     className="w-9 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer"
                   >
                     {val}
@@ -796,7 +1155,8 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
           </div>
         )}
 
-        {state.phase === 'chooseTrump' && (
+        {/* Trump Picker (only shown to the bid winner) */}
+        {state.phase === 'chooseTrump' && state.highestBidder === mySeat && (
           <div className="mx-auto mb-2 max-w-sm w-full bg-slate-900/95 border border-amber-400/60 rounded-2xl p-3.5 shadow-xl animate-pop text-center">
             <div className="text-xs font-bold text-amber-300 mb-2.5">
               İhaleyi Kazandın! Koz Rengini Seç:
@@ -806,7 +1166,7 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
                 <button
                   key={s}
                   type="button"
-                  onClick={() => handleSelectTrump(s)}
+                  onClick={() => handleTrumpAction(s)}
                   className="py-2 rounded-xl bg-white hover:bg-amber-50 border border-slate-300 flex flex-col items-center justify-center shadow transition cursor-pointer"
                 >
                   <span
@@ -825,11 +1185,24 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
           </div>
         )}
 
-        {/* Player's 13-card Mobile-Friendly Hand */}
+        {state.phase === 'chooseTrump' &&
+          state.highestBidder !== null &&
+          state.highestBidder !== mySeat && (
+            <div className="mx-auto mb-2 px-4 py-2 rounded-xl bg-slate-900/90 border border-amber-400/40 text-xs font-semibold text-amber-200 text-center">
+              {playerNames[state.highestBidder]} koz rengini seçiyor...
+            </div>
+          )}
+
+        {/* Player's 13-card Mobile-Friendly Hand (always mySeat) */}
         <div className="flex flex-col items-center gap-1.5 pt-1">
+          {state.bids[mySeat] !== null && state.phase === 'bidding' && (
+            <span className="px-2 py-0.5 rounded-full bg-slate-900/90 border border-slate-700 text-amber-300 text-[11px]">
+              Teklifin: {state.bids[mySeat] === 'pas' ? 'Pas' : state.bids[mySeat]}
+            </span>
+          )}
           <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 max-w-3xl">
-            {state.hands[0].map((card) => {
-              const isMyPlayTurn = state.phase === 'playing' && state.turn === 0;
+            {state.hands[mySeat].map((card) => {
+              const isMyPlayTurn = state.phase === 'playing' && state.turn === mySeat;
               const isLegal = isMyPlayTurn && legalCardIds.has(card.id);
               return (
                 <PlayingCard
@@ -837,7 +1210,7 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
                   card={card}
                   small
                   disabled={!isLegal}
-                  onClick={() => applyPlay(0, card.id)}
+                  onClick={() => handlePlayAction(card.id)}
                   className={
                     isMyPlayTurn && !isLegal
                       ? 'opacity-40 scale-95'
@@ -862,13 +1235,13 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
             </div>
 
             <div className="space-y-2 mb-4 text-xs sm:text-sm">
-              {PLAYER_NAMES.map((name, idx) => {
+              {playerNames.map((name, idx) => {
                 const isBidder = state.mode === 'ihale' && idx === state.highestBidder;
                 const delta = state.lastDeltas![idx];
                 const busted = isBidder && delta < 0;
                 return (
                   <div
-                    key={name}
+                    key={`${idx}-${name}`}
                     className={`flex items-center justify-between px-3 py-2 rounded-xl border ${
                       busted
                         ? 'bg-rose-950/50 border-rose-700/60'
@@ -877,7 +1250,9 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
                   >
                     <div className="flex items-center gap-2">
                       {isBidder && <Crown className="w-4 h-4 text-amber-400" />}
-                      <span className="font-bold">{name}</span>
+                      <span className={idx === mySeat ? 'font-bold text-emerald-300' : 'font-bold'}>
+                        {name}
+                      </span>
                       <span className="text-xs text-slate-400">
                         ({state.tricksWon[idx]} el
                         {isBidder ? ` / İhale: ${state.highestBid}` : ''})
@@ -911,7 +1286,7 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({ onBackToHub }) => 
               </button>
               <button
                 type="button"
-                onClick={() => setState(createInitialState(mode, 1, 0, [0, 0, 0, 0]))}
+                onClick={handleReset}
                 className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 font-semibold text-sm transition cursor-pointer"
               >
                 Sıfırla

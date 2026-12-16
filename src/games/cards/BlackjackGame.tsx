@@ -8,15 +8,25 @@ import {
   RotateCcw,
   ShieldAlert,
   Sparkles,
+  Wifi,
 } from 'lucide-react';
-import { MultiplayerController } from '../../types';
-import { Card, createDeck, shuffleDeck } from './cardEngine';
+import { MultiplayerController, NetMessage } from '../../types';
+import { Card, createDeck, isRedSuit, shuffleDeck, suitSymbol } from './cardEngine';
 import { PlayingCard } from './PlayingCard';
 
 export interface BlackjackGameProps {
   mp?: MultiplayerController;
   onBackToHub: () => void;
   onOpenWifi?: () => void;
+}
+
+interface BlackjackPeerState {
+  bet: number;
+  balance: number;
+  handCards: Card[];
+  total: number;
+  statusText: string;
+  outcome: string | null;
 }
 
 type Phase = 'betting' | 'player' | 'dealer' | 'resolved';
@@ -111,7 +121,11 @@ function outcomeBadgeText(outcome: HandOutcome, payout: number, bet: number): st
   }
 }
 
-export const BlackjackGame: React.FC<BlackjackGameProps> = ({ onBackToHub }) => {
+export const BlackjackGame: React.FC<BlackjackGameProps> = ({
+  mp,
+  onBackToHub,
+  onOpenWifi,
+}) => {
   const shoeRef = useRef<Card[]>(createShoe());
   const [balance, setBalance] = useState<number>(INITIAL_BALANCE);
   const [pendingBet, setPendingBet] = useState<number>(50);
@@ -127,6 +141,12 @@ export const BlackjackGame: React.FC<BlackjackGameProps> = ({ onBackToHub }) => 
     'Bahis çiplerini seçin ve Kart Dağıt butonuna basın.'
   );
   const [stats, setStats] = useState({ played: 0, won: 0, blackjacks: 0 });
+  const [lastOutcome, setLastOutcome] = useState<string | null>(null);
+  const [peerState, setPeerState] = useState<BlackjackPeerState | null>(null);
+
+  const isConnected = mp?.status === 'connected';
+  const lastSentPayloadRef = useRef<string>('');
+  const latestPayloadRef = useRef<BlackjackPeerState | null>(null);
 
   const drawFromShoe = useCallback((): Card => {
     if (shoeRef.current.length < 30) {
@@ -199,6 +219,27 @@ export const BlackjackGame: React.FC<BlackjackGameProps> = ({ onBackToHub }) => 
 
       const totalBet = settled.reduce((s, h) => s + h.bet, 0);
       const net = totalReturn - totalBet;
+      if (settled.length === 1) {
+        const single = settled[0];
+        if (single.outcome === 'blackjack') {
+          setLastOutcome(`Blackjack 3:2 (+${single.payout - single.bet}₺)`);
+        } else if (single.outcome === 'win') {
+          setLastOutcome(`Kazandı (+${single.bet}₺)`);
+        } else if (single.outcome === 'push') {
+          setLastOutcome('Berabere (İade)');
+        } else if (single.outcome === 'bust') {
+          setLastOutcome(`Patladı (-${single.bet}₺)`);
+        } else {
+          setLastOutcome(`Kaybetti (-${single.bet}₺)`);
+        }
+      } else if (net > 0) {
+        setLastOutcome(`Kazandı (+${net}₺)`);
+      } else if (net === 0) {
+        setLastOutcome('Berabere (İade)');
+      } else {
+        setLastOutcome(`Kaybetti (${net}₺)`);
+      }
+
       if (net > 0) {
         setBanner(`Tebrikler! Net +${net}₺ kazandınız.`);
       } else if (net === 0) {
@@ -439,8 +480,96 @@ export const BlackjackGame: React.FC<BlackjackGameProps> = ({ onBackToHub }) => 
     setDealerCards([]);
     setDealerHidden(true);
     setPhase('betting');
+    setLastOutcome(null);
     setBanner('Sanal bakiye 1000₺ olarak sıfırlandı.');
   }, []);
+
+  const currentSummaryPayload = useMemo<BlackjackPeerState>(() => {
+    const active = hands[activeHandIdx] ?? hands[0];
+    const handCards = active ? active.cards : [];
+    const total = active ? evaluateHand(active.cards, active.isSplit).total : 0;
+    const bet =
+      hands.length > 0 ? hands.reduce((sum, h) => sum + h.bet, 0) : pendingBet;
+    const statusText =
+      phase === 'betting'
+        ? 'Bahis seçiyor'
+        : phase === 'player'
+          ? hands.length > 1
+            ? `Bölünmüş El (${activeHandIdx + 1}/${hands.length})`
+            : 'Kart oynuyor'
+          : phase === 'dealer'
+            ? 'Krupiye açıyor'
+            : 'El tamamlandı';
+
+    return {
+      bet,
+      balance,
+      handCards,
+      total,
+      statusText,
+      outcome: lastOutcome,
+    };
+  }, [hands, activeHandIdx, pendingBet, phase, balance, lastOutcome]);
+
+  latestPayloadRef.current = currentSummaryPayload;
+
+  useEffect(() => {
+    if (!mp || !isConnected) {
+      lastSentPayloadRef.current = '';
+      return;
+    }
+
+    const serialized = JSON.stringify(currentSummaryPayload);
+    if (serialized === lastSentPayloadRef.current) return;
+    lastSentPayloadRef.current = serialized;
+
+    mp.send({
+      type: 'state',
+      gameId: 'blackjack',
+      payload: currentSummaryPayload,
+    });
+  }, [mp, isConnected, currentSummaryPayload]);
+
+  useEffect(() => {
+    if (!mp || !isConnected) {
+      setPeerState(null);
+      return;
+    }
+
+    const unsub = mp.subscribe((msg: NetMessage) => {
+      if (msg.gameId !== 'blackjack') return;
+      if (msg.type === 'meta' && msg.payload && (msg.payload as { kind?: string }).kind === 'sync-request') {
+        if (latestPayloadRef.current) {
+          mp.send({
+            type: 'state',
+            gameId: 'blackjack',
+            payload: latestPayloadRef.current,
+          });
+        }
+        return;
+      }
+      if (msg.type === 'state' && msg.payload) {
+        const p = msg.payload as Partial<BlackjackPeerState>;
+        if (typeof p.balance !== 'number' || typeof p.bet !== 'number') return;
+        setPeerState({
+          bet: p.bet,
+          balance: p.balance,
+          handCards: Array.isArray(p.handCards) ? p.handCards : [],
+          total: typeof p.total === 'number' ? p.total : 0,
+          statusText: typeof p.statusText === 'string' ? p.statusText : 'Masada',
+          outcome: typeof p.outcome === 'string' ? p.outcome : null,
+        });
+      }
+    });
+
+    mp.send({
+      type: 'meta',
+      gameId: 'blackjack',
+      payload: { kind: 'sync-request' },
+    });
+
+    return unsub;
+  }, [mp, isConnected]);
 
   const activeHand = hands[activeHandIdx];
   const canDouble =
@@ -489,6 +618,16 @@ export const BlackjackGame: React.FC<BlackjackGameProps> = ({ onBackToHub }) => 
         </div>
 
         <div className="flex items-center gap-2">
+          {!isConnected && onOpenWifi && (
+            <button
+              type="button"
+              onClick={onOpenWifi}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-semibold transition cursor-pointer"
+            >
+              <Wifi className="w-3.5 h-3.5" />
+              <span>WiFi / Online</span>
+            </button>
+          )}
           <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/40 border border-amber-400/35 text-sm font-bold text-amber-300">
             <Coins className="w-4 h-4" />
             <span className="tabular-nums">{balance}₺</span>
@@ -507,6 +646,70 @@ export const BlackjackGame: React.FC<BlackjackGameProps> = ({ onBackToHub }) => 
 
       {/* Main Casino Table */}
       <main className="flex-1 w-full max-w-4xl mx-auto px-3 pb-5 flex flex-col justify-between gap-3">
+        {/* Opponent Duel Strip */}
+        {isConnected && mp && (
+          <section className="rounded-xl bg-black/35 border border-sky-400/35 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+              <span className="font-bold text-sky-200 truncate">
+                Rakip Masası ({mp.peerName || 'Rakip'})
+              </span>
+              {peerState && (
+                <span className="px-2 py-0.5 rounded-full bg-white/10 text-[11px] text-emerald-100/90">
+                  {peerState.statusText}
+                </span>
+              )}
+            </div>
+
+            {!peerState ? (
+              <span className="text-white/60 text-[11px]">
+                Rakip masası verisi bekleniyor...
+              </span>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                {/* Mini Cards & Total */}
+                <div className="flex items-center gap-1">
+                  {peerState.handCards.length > 0 ? (
+                    <>
+                      <div className="flex items-center gap-1">
+                        {peerState.handCards.map((c, i) => (
+                          <span
+                            key={`${c.id}-${i}`}
+                            className={`px-1.5 py-0.5 rounded bg-white/95 font-extrabold text-[11px] leading-none shadow-sm ${
+                              isRedSuit(c.suit) ? 'text-rose-600' : 'text-slate-900'
+                            }`}
+                          >
+                            {c.rank}
+                            {suitSymbol(c.suit)}
+                          </span>
+                        ))}
+                      </div>
+                      <span className="ml-1 px-2 py-0.5 rounded-full bg-black/50 border border-white/15 font-bold text-amber-300 tabular-nums">
+                        {peerState.total}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-white/50 text-[11px]">Kart bekleniyor</span>
+                  )}
+                </div>
+
+                <span className="text-slate-200">
+                  Bahis: <strong className="text-amber-300 tabular-nums">{peerState.bet}₺</strong>
+                </span>
+                <span className="text-slate-200">
+                  Bakiye: <strong className="text-emerald-300 tabular-nums">{peerState.balance}₺</strong>
+                </span>
+
+                {peerState.outcome && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 font-semibold text-[11px]">
+                    Son El: {peerState.outcome}
+                  </span>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
         {/* Session Stats + Status */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-black/25 border border-white/10 text-xs">
           <span className="text-amber-100 font-medium">{banner}</span>

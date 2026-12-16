@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Crown,
   Dices,
   Grid3X3,
@@ -8,7 +9,6 @@ import {
   Loader2,
   MessageCircle,
   Palette,
-  SlidersHorizontal,
   Spade,
   Wifi,
   Zap,
@@ -19,7 +19,6 @@ import { WifiLobbyModal } from './components/WifiLobbyModal';
 import { ThemePickerModal } from './components/ThemePickerModal';
 import { ChatPanel } from './components/ChatPanel';
 import { useTheme } from './theme/ThemeContext';
-import { THEMES } from './theme/themes';
 import { ThemeBackdrop } from './theme/ThemeBackdrop';
 import { TavlaGame } from './games/tavla/TavlaGame';
 import { DamaGame } from './games/dama/DamaGame';
@@ -53,57 +52,40 @@ const STAGGER_STYLES = `
 interface LobbyGameCard {
   id: GameId;
   title: string;
-  subtitle: string;
-  badge: string;
-  modes: string;
-  ruleSummary: string;
+  description: string;
+  tag: string;
 }
 
 const LOBBY_GAMES: LobbyGameCard[] = [
   {
     id: 'tavla',
     title: 'Türk Tavlası',
-    subtitle: '24 Hane • 15 Pul • Vido Küpsüz',
-    badge: 'Klasik',
-    modes: 'AI • 2 Kişi • WiFi',
-    ruleSummary:
-      'Çift zarda 4 hamle, tek pul kırma (bar), büyük zar zorunluluğu ve Mars (2 puan) kurallarıyla klasik Türk tavlası.',
+    description: 'Klasik 24 hane • Çift zar & Mars',
+    tag: 'Online • WiFi • AI',
   },
   {
     id: 'dama',
     title: 'Türk Daması',
-    subtitle: '8×8 • Yatay/Dikey • Uçan Dama',
-    badge: 'Strateji',
-    modes: 'AI • 2 Kişi • WiFi',
-    ruleSummary:
-      'İleri, sağa ve sola ortogonal hareket; anında taş kaldırmalı zorunlu en çok taş yeme kuralı ve kale gibi uçan Dama.',
+    description: '8×8 tahta • Yatay ve dikey uçan dama',
+    tag: 'Online • WiFi • AI',
   },
   {
     id: 'chess',
     title: 'Satranç',
-    subtitle: 'Tam FIDE Kuralları • Alpha-Beta AI',
-    badge: 'FIDE',
-    modes: 'AI • 2 Kişi • WiFi',
-    ruleSummary:
-      'Kısa/uzun rok, geçerken alma (en passant), piyon terfisi, mat, pat, 3 tekrar ve 50 hamle kurallarıyla eksiksiz satranç.',
+    description: 'Tam FIDE kuralları • Akıllı yapay zeka',
+    tag: 'Online • WiFi • AI',
   },
   {
     id: 'sudoku',
     title: 'Sudoku',
-    subtitle: '4 Zorluk • Not Modu • WiFi Yarış',
-    badge: 'Zeka',
-    modes: 'Tek Kişi • WiFi Düello',
-    ruleSummary:
-      'Benzersiz çözümlü 9×9 bulmacalar, kalem notları, ipucu ve aynı WiFi üzerinde canlı ilerleme yüzdeli eşzamanlı yarış.',
+    description: '4 zorluk • Kalem notları & WiFi yarış',
+    tag: 'Tek Kişi • WiFi Düello',
   },
   {
     id: 'cards',
-    title: 'Kart Oyunları Merkezi',
-    subtitle: 'Pişti, Batak, Pis Yedili, Poker, Blackjack, Solitaire +2',
-    badge: '8 Oyun',
-    modes: 'AI • Tek Kişi • WiFi',
-    ruleSummary:
-      'Pişti, İhaleli/Koz Maça Batak, Pis Yedili, Blackjack 21, Texas Hold’em Poker, Klondike Solitaire, Savaş ve Hafıza.',
+    title: 'Kart Oyunları',
+    description: 'Pişti, Batak, Poker, Blackjack, Solitaire +3',
+    tag: '8 Oyun • Online',
   },
 ];
 
@@ -267,7 +249,7 @@ const GameMiniature: React.FC<{
 
 export default function App() {
   const mp = useMultiplayer();
-  const { theme, themeId, setTheme } = useTheme();
+  const { theme } = useTheme();
   const [activeGame, setActiveGame] = useState<GameId | null>(null);
   const [wifiModalOpen, setWifiModalOpen] = useState(false);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
@@ -384,95 +366,52 @@ export default function App() {
       <div className="relative z-10 min-h-dvh flex flex-col">
         {/* Top Header */}
         <header className="sticky top-0 z-30 safe-top theme-header border-b">
-          <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveGame(null)}
-              className="flex items-center gap-2.5 text-left group cursor-pointer min-w-0"
-            >
-              <div
-                className="w-9 h-9 rounded-xl flex items-center justify-center border border-white/20 bg-black/30 shadow-sm shrink-0 transition-transform group-hover:scale-[1.03]"
-                style={{
-                  boxShadow: `inset 0 1px 0 rgba(255,255,255,0.12), 0 4px 12px -4px ${theme.board.accent}44`,
-                }}
-              >
-                <StudioEmblem accent={theme.board.accent} highlight={theme.board.highlight} />
-              </div>
-              <div className="min-w-0">
-                <h1 className="theme-title text-sm sm:text-base font-bold tracking-tight text-white leading-tight truncate">
-                  Oyun Merkezi
-                </h1>
-                <p
-                  className="text-[11px] hidden sm:block truncate opacity-85"
-                  style={{ color: theme.board.highlight }}
-                >
-                  Tavla • Dama • Satranç • Sudoku • 8 Kart Oyunu
-                </p>
-              </div>
-            </button>
-
-            {/* Desktop Quick Nav */}
-            <nav className="hidden md:flex items-center gap-0.5 lg:gap-1">
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={() => setActiveGame(null)}
-                className={`px-2 lg:px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-                  activeGame === null
-                    ? 'bg-white/15 text-white'
-                    : 'text-slate-300 hover:bg-white/10'
-                }`}
+                className="flex items-center gap-2.5 text-left group cursor-pointer min-w-0"
               >
-                Ana Lobi
-              </button>
-              {LOBBY_GAMES.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => setActiveGame(g.id)}
-                  className={`px-2 lg:px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-                    activeGame === g.id
-                      ? 'text-white'
-                      : 'text-slate-300 hover:bg-white/10'
-                  }`}
-                  style={
-                    activeGame === g.id
-                      ? {
-                          backgroundColor: `${theme.board.accent}33`,
-                          boxShadow: `inset 0 0 0 1px ${theme.board.accent}88`,
-                        }
-                      : undefined
-                  }
+                <div
+                  className="w-9 h-9 rounded-xl flex items-center justify-center border border-white/15 bg-black/25 shrink-0 transition-transform group-hover:scale-[1.03]"
+                  style={{
+                    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.1), 0 4px 12px -4px ${theme.board.accent}40`,
+                  }}
                 >
-                  {g.id === 'cards' ? 'Kartlar (8)' : g.title.replace('Türk ', '')}
-                </button>
-              ))}
-            </nav>
+                  <StudioEmblem accent={theme.board.accent} highlight={theme.board.highlight} />
+                </div>
+                <span className="theme-title text-sm sm:text-base font-bold tracking-tight text-white truncate">
+                  Oyun Merkezi
+                </span>
+              </button>
 
-            {/* Header Actions: Theme + Chat + WiFi */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {activeGame && (
+                <button
+                  type="button"
+                  onClick={() => setActiveGame(null)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-white/10 hover:bg-white/15 text-slate-100 border border-white/15 transition cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Oyunlar</span>
+                </button>
+              )}
+            </div>
+
+            {/* Header Actions: Tema + Sohbet + Lobi / WiFi */}
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setThemeModalOpen(true)}
                 aria-label={`Tema: ${theme.name}`}
-                title={`Tema Stüdyosu (${theme.name})`}
-                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-white/10 hover:bg-white/15 text-white border border-white/15 transition cursor-pointer shrink-0"
+                title={`Tema (${theme.name})`}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-white/10 hover:bg-white/15 text-white border border-white/15 transition cursor-pointer shrink-0"
               >
                 <Palette
                   className="w-4 h-4 shrink-0"
                   style={{ color: theme.board.accent }}
                 />
-                <span className="flex items-center -space-x-1 shrink-0" aria-hidden="true">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full ring-1 ring-black/50"
-                    style={{ backgroundColor: theme.board.accent }}
-                  />
-                  <span
-                    className="w-2.5 h-2.5 rounded-full ring-1 ring-black/50"
-                    style={{ backgroundColor: theme.board.highlight }}
-                  />
-                </span>
-                <span className="hidden sm:inline text-white/65 font-medium">Tema:</span>
-                <span className="max-w-[74px] sm:max-w-none truncate">{theme.shortName}</span>
+                <span className="hidden sm:inline">Tema</span>
               </button>
 
               <button
@@ -481,11 +420,11 @@ export default function App() {
                 aria-label="Sohbet"
                 aria-expanded={chatOpen}
                 title="Sohbet"
-                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer shrink-0 ${
-                  isConnected
-                    ? 'bg-emerald-500/20 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-400/50 shadow-sm shadow-emerald-500/20'
-                    : chatOpen
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer shrink-0 ${
+                  chatOpen
                     ? 'bg-white/20 text-white border border-white/30'
+                    : isConnected
+                    ? 'bg-emerald-500/15 hover:bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
                     : 'bg-white/10 hover:bg-white/15 text-white border border-white/15'
                 }`}
               >
@@ -498,23 +437,23 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setWifiModalOpen(true)}
-                className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer shrink-0 ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer shrink-0 ${
                   isConnected
-                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/50 shadow-sm shadow-emerald-500/20'
+                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/50'
                     : isWaiting
                     ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
                     : 'bg-white/10 hover:bg-white/15 text-white border border-white/15'
                 }`}
               >
-                <Wifi className={`w-4 h-4 ${isConnected ? 'text-emerald-400' : ''}`} />
+                <Wifi className={`w-4 h-4 shrink-0 ${isConnected ? 'text-emerald-400' : ''}`} />
                 {isConnected ? (
                   <span>Oda {mp.roomCode}</span>
                 ) : isWaiting ? (
-                  <span>Bekliyor ({mp.roomCode})</span>
+                  <span>Oda {mp.roomCode}</span>
                 ) : (
                   <>
-                    <span className="sm:hidden">WiFi</span>
-                    <span className="hidden sm:inline">WiFi Eşleş</span>
+                    <span className="sm:hidden">Lobi</span>
+                    <span className="hidden sm:inline">Lobi / WiFi</span>
                   </>
                 )}
               </button>
@@ -523,61 +462,54 @@ export default function App() {
         </header>
 
         {/* Main Content */}
-        <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 pb-24 md:pb-8">
+        <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 pb-24 md:pb-10">
           {activeGame ? (
             <div className="animate-pop">{renderActiveGame()}</div>
           ) : (
-            <div className="space-y-5 animate-pop">
-              {/* Functional Live Online & Same-WiFi Lobby Bar */}
+            <div className="space-y-6 animate-pop">
+              {/* Calm & Functional Online & Same-WiFi Bar */}
               <section className="theme-surface p-4 sm:p-5">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/60">
-                        Canlı Stüdyo Lobisi
-                      </span>
-                      {isConnected && (
-                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-400/35">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                          Bağlı: {mp.peerName || 'Rakip'} ({mp.roomCode})
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-xs sm:text-sm font-medium text-slate-200">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span
-                          className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]"
-                          aria-hidden="true"
-                        />
-                        <span>
-                          Aynı WiFi:{' '}
-                          <strong className="text-white tabular-nums">{mp.sameWifiCount}</strong>
-                        </span>
-                      </span>
-                      <span className="text-white/25" aria-hidden="true">
-                        •
-                      </span>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-slate-200 min-w-0">
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
+                        aria-hidden="true"
+                      />
                       <span>
-                        Online:{' '}
-                        <strong className="text-white tabular-nums">{mp.onlineCount}</strong>
+                        Aynı WiFi:{' '}
+                        <strong className="font-semibold text-white tabular-nums">
+                          {mp.sameWifiCount}
+                        </strong>
                       </span>
-                      <span className="text-white/25" aria-hidden="true">
-                        •
-                      </span>
-                      <span>
-                        Açık Oda:{' '}
-                        <strong className="text-white tabular-nums">{mp.onlineRooms.length}</strong>
-                      </span>
-                    </div>
+                    </span>
+                    <span className="text-white/25" aria-hidden="true">
+                      •
+                    </span>
+                    <span>
+                      Online:{' '}
+                      <strong className="font-semibold text-white tabular-nums">
+                        {mp.onlineCount}
+                      </strong>
+                    </span>
+                    {isConnected && (
+                      <>
+                        <span className="text-white/25" aria-hidden="true">
+                          •
+                        </span>
+                        <span className="text-xs font-medium text-emerald-300">
+                          Bağlı: {mp.peerName || 'Rakip'} (Oda {mp.roomCode})
+                        </span>
+                      </>
+                    )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => void handleQuickMatch()}
                       disabled={quickMatching}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-xs sm:text-sm shadow-md transition hover:brightness-105 active:scale-[0.98] disabled:opacity-60 cursor-pointer"
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl font-semibold text-xs sm:text-sm shadow-sm transition hover:brightness-105 active:scale-[0.98] disabled:opacity-60 cursor-pointer"
                       style={{
                         backgroundColor: theme.board.highlight,
                         color: '#0f172a',
@@ -594,19 +526,19 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setWifiModalOpen(true)}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl font-semibold text-xs sm:text-sm bg-white/10 hover:bg-white/15 text-white border border-white/15 transition active:scale-[0.98] cursor-pointer"
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl font-medium text-xs sm:text-sm bg-white/10 hover:bg-white/15 text-white border border-white/15 transition active:scale-[0.98] cursor-pointer"
                     >
                       <Wifi className="w-4 h-4" style={{ color: theme.board.accent }} />
-                      <span>Online / WiFi Lobi</span>
+                      <span>Odalar / Lobi</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Instant Join Strip for Open Same-WiFi / Online Rooms */}
+                {/* Single-row Joinable Rooms Strip */}
                 {openRooms.length > 0 && (
                   <div className="mt-3.5 pt-3 border-t border-white/10 flex items-center gap-2 overflow-x-auto pb-0.5">
-                    <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-white/55">
-                      Hemen Katıl:
+                    <span className="shrink-0 text-xs font-medium text-white/60">
+                      Katılabileceğin Odalar:
                     </span>
                     {openRooms.map((room) => {
                       const gameLabel = isValidGameId(room.gameId)
@@ -619,7 +551,8 @@ export default function App() {
                           type="button"
                           disabled={joining}
                           onClick={() => void handleQuickJoinRoom(room)}
-                          className="shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-black/30 hover:bg-white/12 text-white border border-white/12 transition cursor-pointer disabled:opacity-60"
+                          title={`Oda #${room.code}`}
+                          className="shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-black/25 hover:bg-white/12 text-white border border-white/12 transition cursor-pointer disabled:opacity-60"
                         >
                           {room.sameWifi && (
                             <span
@@ -627,13 +560,15 @@ export default function App() {
                               title="Aynı WiFi"
                             />
                           )}
-                          <span className="font-semibold text-white">{gameLabel}</span>
-                          <span className="text-white/60">• {room.host}</span>
+                          <span className="text-white/90">{room.host}</span>
+                          <span className="text-white/35">•</span>
+                          <span className="text-white/75">{gameLabel}</span>
+                          <span className="text-white/35">•</span>
                           <span
-                            className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-white/10"
+                            className="font-semibold"
                             style={{ color: theme.board.highlight }}
                           >
-                            {joining ? '...' : `#${room.code}`}
+                            {joining ? 'Katılıyor…' : 'Katıl'}
                           </span>
                         </button>
                       );
@@ -642,128 +577,47 @@ export default function App() {
                 )}
 
                 {lobbyError && (
-                  <div className="mt-2.5 text-xs text-rose-300 bg-rose-500/10 border border-rose-400/25 rounded-lg px-3 py-1.5">
+                  <div className="mt-3 text-xs text-rose-300 bg-rose-500/10 border border-rose-400/25 rounded-lg px-3 py-1.5">
                     {lobbyError}
                   </div>
                 )}
-
-                {/* 8-Theme Quick Switcher Strip */}
-                <div className="mt-4 pt-3.5 border-t border-white/10 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-2 text-xs text-white/75">
-                      <Palette
-                        className="w-3.5 h-3.5"
-                        style={{ color: theme.board.accent }}
-                      />
-                      <span className="font-semibold text-white">Atmosfer Seç</span>
-                      <span className="hidden sm:inline text-white/55">
-                        — {theme.name}: {theme.tagline}
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setThemeModalOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/15 transition cursor-pointer"
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5" />
-                      <span>Tema Stüdyosu</span>
-                    </button>
-                  </div>
-
-                  <div
-                    className="flex items-center gap-2 overflow-x-auto sm:flex-wrap pb-1 sm:pb-0"
-                    role="group"
-                    aria-label="Hızlı tema seçici"
-                  >
-                    {THEMES.map((t) => {
-                      const active = t.id === themeId;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setTheme(t.id)}
-                          aria-pressed={active}
-                          className={`shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
-                            active
-                              ? 'text-white shadow-md'
-                              : 'bg-black/25 hover:bg-white/10 text-white/80 border-white/15'
-                          }`}
-                          style={
-                            active
-                              ? {
-                                  backgroundColor: `${t.board.accent}2e`,
-                                  borderColor: t.board.accent,
-                                  boxShadow: `0 0 0 1px ${t.board.accent}66`,
-                                }
-                              : undefined
-                          }
-                        >
-                          <span className="flex items-center -space-x-1 shrink-0" aria-hidden="true">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full ring-1 ring-white/30"
-                              style={{ backgroundColor: t.swatches[0] }}
-                            />
-                            <span
-                              className="w-2.5 h-2.5 rounded-full ring-1 ring-black/40"
-                              style={{ backgroundColor: t.board.accent }}
-                            />
-                            <span
-                              className="w-2.5 h-2.5 rounded-full ring-1 ring-black/40"
-                              style={{ backgroundColor: t.board.highlight }}
-                            />
-                          </span>
-                          <span>{t.shortName}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
               </section>
 
-              {/* Games Grid */}
-              <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {/* Clean & Calm Games Grid */}
+              <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                 {LOBBY_GAMES.map((game, index) => (
                   <button
                     key={game.id}
                     type="button"
                     onClick={() => setActiveGame(game.id)}
-                    className="theme-card animate-stagger group text-left p-5 cursor-pointer flex flex-col justify-between gap-4"
-                    style={{ animationDelay: `${index * 55}ms` }}
+                    className="theme-card animate-stagger group text-left p-6 cursor-pointer flex flex-col justify-between gap-6"
+                    style={{ animationDelay: `${index * 45}ms` }}
                   >
-                    <div className="space-y-3.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="px-2 py-1.5 rounded-xl bg-black/25 border border-white/10 flex items-center justify-center transition-colors group-hover:border-white/20">
-                          <GameMiniature
-                            gameId={game.id}
-                            accent={theme.board.accent}
-                            highlight={theme.board.highlight}
-                          />
-                        </div>
-                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-wide bg-white/[0.06] text-slate-200 border border-white/12">
-                          {game.badge}
-                        </span>
+                    <div className="space-y-4">
+                      <div className="w-14 h-11 rounded-xl bg-black/20 border border-white/10 flex items-center justify-center transition-colors group-hover:border-white/20">
+                        <GameMiniature
+                          gameId={game.id}
+                          accent={theme.board.accent}
+                          highlight={theme.board.highlight}
+                        />
                       </div>
 
-                      <div>
+                      <div className="space-y-1.5">
                         <h3 className="theme-title text-lg font-bold tracking-tight text-white">
                           {game.title}
                         </h3>
-                        <p className="text-xs font-medium text-slate-300/90 mt-0.5">
-                          {game.subtitle}
+                        <p className="text-xs sm:text-sm text-slate-300/80 leading-snug">
+                          {game.description}
                         </p>
                       </div>
-
-                      <p className="text-xs text-slate-300/75 leading-relaxed">
-                        {game.ruleSummary}
-                      </p>
                     </div>
 
-                    <div className="flex items-center justify-between pt-3 border-t border-white/10 text-xs">
-                      <span className="font-medium" style={{ color: theme.board.accent }}>
-                        {game.modes}
-                      </span>
-                      <span className="font-bold text-white group-hover:translate-x-0.5 transition-transform">
+                    <div className="flex items-center justify-between pt-3.5 border-t border-white/10 text-xs">
+                      <span className="font-medium text-white/65">{game.tag}</span>
+                      <span
+                        className="font-semibold group-hover:translate-x-0.5 transition-transform"
+                        style={{ color: theme.board.highlight }}
+                      >
                         Oyna →
                       </span>
                     </div>

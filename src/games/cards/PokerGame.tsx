@@ -7,8 +7,9 @@ import {
   RotateCcw,
   Sparkles,
   User,
+  Wifi,
 } from 'lucide-react';
-import { MultiplayerController } from '../../types';
+import { MultiplayerController, NetMessage } from '../../types';
 import { Card, createDeck, rankValue, shuffleDeck } from './cardEngine';
 import { PlayingCard } from './PlayingCard';
 
@@ -50,6 +51,74 @@ interface ShowdownWinnerInfo {
   amount: number;
   handName: string;
   detail: string;
+}
+
+interface PokerSnapshot {
+  players: SeatPlayer[];
+  dealerIdx: number;
+  sbIdx: number;
+  bbIdx: number;
+  street: Street;
+  community: Card[];
+  pot: number;
+  currentBet: number;
+  minRaise: number;
+  turnIdx: number | null;
+  allInRunout: boolean;
+  winners: ShowdownWinnerInfo[];
+  statusMsg: string;
+  handNumber: number;
+}
+
+type PokerMoveAction = 'fold' | 'call' | 'raise' | 'nextHand';
+
+interface PokerMovePayload {
+  action: PokerMoveAction;
+  amount?: number;
+}
+
+const POKER_GAME_ID = 'poker';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isPokerSnapshot(value: unknown): value is PokerSnapshot {
+  if (!isRecord(value)) return false;
+  return (
+    Array.isArray(value.players) &&
+    value.players.length === 4 &&
+    typeof value.dealerIdx === 'number' &&
+    typeof value.sbIdx === 'number' &&
+    typeof value.bbIdx === 'number' &&
+    typeof value.street === 'string' &&
+    Array.isArray(value.community) &&
+    typeof value.pot === 'number' &&
+    typeof value.currentBet === 'number' &&
+    typeof value.minRaise === 'number' &&
+    (value.turnIdx === null || typeof value.turnIdx === 'number') &&
+    typeof value.allInRunout === 'boolean' &&
+    Array.isArray(value.winners) &&
+    typeof value.statusMsg === 'string' &&
+    typeof value.handNumber === 'number'
+  );
+}
+
+function isPokerMovePayload(value: unknown): value is PokerMovePayload {
+  if (!isRecord(value)) return false;
+  const action = value.action;
+  if (
+    action !== 'fold' &&
+    action !== 'call' &&
+    action !== 'raise' &&
+    action !== 'nextHand'
+  ) {
+    return false;
+  }
+  if (value.amount !== undefined && typeof value.amount !== 'number') {
+    return false;
+  }
+  return true;
 }
 
 const STARTING_CHIPS = 1000;
@@ -300,7 +369,92 @@ function postflopStrength(hole: Card[], board: Card[]): number {
   return Math.min(1, catBase + drawBonus);
 }
 
-function createInitialSeats(): SeatPlayer[] {
+function getSeatName(
+  seatId: number,
+  isOnline: boolean,
+  mp?: MultiplayerController
+): string {
+  if (!isOnline || !mp) {
+    if (seatId === 0) return 'Sen';
+    if (seatId === 1) return 'Ayşe';
+    if (seatId === 2) return 'Mehmet';
+    return 'Zeynep';
+  }
+  if (seatId === 0) {
+    return mp.isHost ? mp.myName || 'Sen' : mp.peerName || 'Ev Sahibi';
+  }
+  if (seatId === 1) {
+    return 'Bot Ayşe';
+  }
+  if (seatId === 2) {
+    return mp.isHost ? mp.peerName || 'Misafir' : mp.myName || 'Sen';
+  }
+  return 'Bot Zeynep';
+}
+
+function createInitialSeats(
+  isOnline = false,
+  mp?: MultiplayerController
+): SeatPlayer[] {
+  if (isOnline && mp) {
+    return [
+      {
+        id: 0,
+        name: getSeatName(0, true, mp),
+        isHuman: true,
+        chips: STARTING_CHIPS,
+        holeCards: [],
+        bet: 0,
+        totalBet: 0,
+        folded: false,
+        allIn: false,
+        actedThisStreet: false,
+        lastAction: '',
+      },
+      {
+        id: 1,
+        name: getSeatName(1, true, mp),
+        isHuman: false,
+        style: 'tight',
+        chips: STARTING_CHIPS,
+        holeCards: [],
+        bet: 0,
+        totalBet: 0,
+        folded: false,
+        allIn: false,
+        actedThisStreet: false,
+        lastAction: '',
+      },
+      {
+        id: 2,
+        name: getSeatName(2, true, mp),
+        isHuman: true,
+        chips: STARTING_CHIPS,
+        holeCards: [],
+        bet: 0,
+        totalBet: 0,
+        folded: false,
+        allIn: false,
+        actedThisStreet: false,
+        lastAction: '',
+      },
+      {
+        id: 3,
+        name: getSeatName(3, true, mp),
+        isHuman: false,
+        style: 'balanced',
+        chips: STARTING_CHIPS,
+        holeCards: [],
+        bet: 0,
+        totalBet: 0,
+        folded: false,
+        allIn: false,
+        actedThisStreet: false,
+        lastAction: '',
+      },
+    ];
+  }
+
   return [
     {
       id: 0,
@@ -360,6 +514,28 @@ function createInitialSeats(): SeatPlayer[] {
   ];
 }
 
+function createWaitingSnapshot(
+  isOnline: boolean,
+  mp?: MultiplayerController
+): PokerSnapshot {
+  return {
+    players: createInitialSeats(isOnline, mp),
+    dealerIdx: 0,
+    sbIdx: 1,
+    bbIdx: 2,
+    street: 'preflop',
+    community: [],
+    pot: 0,
+    currentBet: 0,
+    minRaise: BIG_BLIND,
+    turnIdx: null,
+    allInRunout: false,
+    winners: [],
+    statusMsg: 'Ev sahibinden masa durumu bekleniyor...',
+    handNumber: 0,
+  };
+}
+
 function nextSeatedWithChips(seats: SeatPlayer[], fromIdx: number): number {
   const n = seats.length;
   for (let step = 1; step <= n; step++) {
@@ -381,29 +557,45 @@ function nextTurnSeat(seats: SeatPlayer[], fromIdx: number): number | null {
   return null;
 }
 
-export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
-  const deckRef = useRef<Card[]>([]);
-  const [players, setPlayers] = useState<SeatPlayer[]>(() => createInitialSeats());
-  const [dealerIdx, setDealerIdx] = useState<number>(0);
-  const [sbIdx, setSbIdx] = useState<number>(1);
-  const [bbIdx, setBbIdx] = useState<number>(2);
-  const [street, setStreet] = useState<Street>('preflop');
-  const [community, setCommunity] = useState<Card[]>([]);
-  const [pot, setPot] = useState<number>(0);
-  const [currentBet, setCurrentBet] = useState<number>(0);
-  const [minRaise, setMinRaise] = useState<number>(BIG_BLIND);
-  const [turnIdx, setTurnIdx] = useState<number | null>(null);
-  const [raiseSlider, setRaiseSlider] = useState<number>(BIG_BLIND * 2);
-  const [allInRunout, setAllInRunout] = useState<boolean>(false);
-  const [winners, setWinners] = useState<ShowdownWinnerInfo[]>([]);
-  const [statusMsg, setStatusMsg] = useState<string>('Yeni el başlatılıyor...');
-  const [handNumber, setHandNumber] = useState<number>(0);
+export const PokerGame: React.FC<PokerGameProps> = ({
+  mp,
+  onBackToHub,
+  onOpenWifi,
+}) => {
+  const isOnline = mp?.status === 'connected';
+  const isHost = !isOnline || Boolean(mp?.isHost);
+  const isAuthority = !isOnline || isHost;
+  const mySeat = isOnline && !isHost ? 2 : 0;
 
-  const startHand = useCallback(
-    (basePlayers: SeatPlayer[], nextDealerCandidate: number, handNo: number) => {
+  const deckRef = useRef<Card[]>([]);
+  const [table, setTable] = useState<PokerSnapshot>(() =>
+    createWaitingSnapshot(false)
+  );
+  const tableRef = useRef<PokerSnapshot>(table);
+  const [raiseSlider, setRaiseSlider] = useState<number>(BIG_BLIND * 2);
+  const [pendingGuestMove, setPendingGuestMove] = useState<boolean>(false);
+
+  const commitTable = useCallback(
+    (next: PokerSnapshot) => {
+      tableRef.current = next;
+      setTable(next);
+      if (mp?.status === 'connected' && mp.isHost) {
+        mp.send({ type: 'state', gameId: POKER_GAME_ID, payload: next });
+      }
+    },
+    [mp]
+  );
+
+  const buildHandSnapshot = useCallback(
+    (
+      basePlayers: SeatPlayer[],
+      nextDealerCandidate: number,
+      handNo: number,
+      onlineMode: boolean
+    ): PokerSnapshot | null => {
       const aliveCount = basePlayers.filter((p) => p.chips > 0).length;
-      if (aliveCount < 2 || basePlayers[0].chips <= 0) {
-        return;
+      if (aliveCount < 2 || (!onlineMode && basePlayers[0].chips <= 0)) {
+        return null;
       }
 
       const dIdx =
@@ -466,64 +658,61 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
       const initialBet = Math.max(sbPaid, bbPaid);
       const firstActor = nextTurnSeat(freshSeats, bIdx);
 
-      setPlayers(freshSeats);
-      setDealerIdx(dIdx);
-      setSbIdx(sIdx);
-      setBbIdx(bIdx);
-      setStreet('preflop');
-      setCommunity([]);
-      setPot(initialPot);
-      setCurrentBet(initialBet);
-      setMinRaise(BIG_BLIND);
-      setWinners([]);
-      setAllInRunout(firstActor === null);
-      setTurnIdx(firstActor);
-      setHandNumber(handNo);
-      setStatusMsg(
-        `El #${handNo} • Kör bahisler (${SMALL_BLIND}/${BIG_BLIND}) masada.`
-      );
+      return {
+        players: freshSeats,
+        dealerIdx: dIdx,
+        sbIdx: sIdx,
+        bbIdx: bIdx,
+        street: 'preflop',
+        community: [],
+        pot: initialPot,
+        currentBet: initialBet,
+        minRaise: BIG_BLIND,
+        turnIdx: firstActor,
+        allInRunout: firstActor === null,
+        winners: [],
+        statusMsg: `El #${handNo} • Kör bahisler (${SMALL_BLIND}/${BIG_BLIND}) masada.`,
+        handNumber: handNo,
+      };
     },
     []
   );
 
-  // Initialize first hand on mount
-  useEffect(() => {
-    startHand(createInitialSeats(), 0, 1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const resolveShowdown = useCallback(
+  const buildShowdownSnapshot = useCallback(
     (
+      prev: PokerSnapshot,
       finalPlayers: SeatPlayer[],
       finalBoard: Card[],
       finalPot: number,
       currentDealer: number
-    ) => {
+    ): PokerSnapshot => {
       const contenders = finalPlayers.filter((p) => !p.folded);
 
       // Everyone else folded -> single winner takes whole pot
       if (contenders.length === 1) {
         const winner = contenders[0];
         const nextSeats = finalPlayers.map((p) =>
-          p.id === winner.id
-            ? { ...p, chips: p.chips + finalPot }
-            : p
+          p.id === winner.id ? { ...p, chips: p.chips + finalPot } : p
         );
-        setPlayers(nextSeats);
-        setStreet('showdown');
-        setTurnIdx(null);
-        setAllInRunout(false);
-        setWinners([
-          {
-            playerId: winner.id,
-            playerName: winner.name,
-            amount: finalPot,
-            handName: 'Rakipler Pas Geçti',
-            detail: 'Diğer oyuncular oyundan çekildi',
-          },
-        ]);
-        setStatusMsg(`${winner.name} rakipler pas geçtiği için ${finalPot}₺ potu kazandı!`);
-        return;
+        return {
+          ...prev,
+          players: nextSeats,
+          community: finalBoard,
+          pot: finalPot,
+          street: 'showdown',
+          turnIdx: null,
+          allInRunout: false,
+          winners: [
+            {
+              playerId: winner.id,
+              playerName: winner.name,
+              amount: finalPot,
+              handName: 'Rakipler Pas Geçti',
+              detail: 'Diğer oyuncular oyundan çekildi',
+            },
+          ],
+          statusMsg: `${winner.name} rakipler pas geçtiği için ${finalPot}₺ potu kazandı!`,
+        };
       }
 
       // Reveal all contenders' cards and compute side pots
@@ -619,35 +808,39 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
         }
       }
 
-      setPlayers(updatedSeats);
-      setStreet('showdown');
-      setTurnIdx(null);
-      setAllInRunout(false);
-      setWinners(winnerList);
-
+      let nextMsg = prev.statusMsg;
       if (winnerList.length === 1) {
         const w = winnerList[0];
-        setStatusMsg(
-          `${w.playerName} (${w.handName} — ${w.detail}) ile ${w.amount}₺ kazandı!`
-        );
+        nextMsg = `${w.playerName} (${w.handName} — ${w.detail}) ile ${w.amount}₺ kazandı!`;
       } else if (winnerList.length > 1) {
-        setStatusMsg(
-          `Pot bölüşüldü: ${winnerList
-            .map((w) => `${w.playerName} (${w.handName}, +${w.amount}₺)`)
-            .join(' • ')}`
-        );
+        nextMsg = `Pot bölüşüldü: ${winnerList
+          .map((w) => `${w.playerName} (${w.handName}, +${w.amount}₺)`)
+          .join(' • ')}`;
       }
+
+      return {
+        ...prev,
+        players: updatedSeats,
+        community: finalBoard,
+        pot: finalPot,
+        street: 'showdown',
+        turnIdx: null,
+        allInRunout: false,
+        winners: winnerList,
+        statusMsg: nextMsg,
+      };
     },
     []
   );
 
-  const advanceStreet = useCallback(
+  const buildAdvanceStreetSnapshot = useCallback(
     (
+      prev: PokerSnapshot,
       currentSeats: SeatPlayer[],
       currentStreet: Street,
       currentBoard: Card[],
       currentPot: number
-    ) => {
+    ): PokerSnapshot => {
       const resetSeats = currentSeats.map((p) => ({
         ...p,
         bet: 0,
@@ -667,50 +860,45 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
         nextStreet = 'river';
         addCount = 1;
       } else {
-        resolveShowdown(resetSeats, currentBoard, currentPot, dealerIdx);
-        return;
+        return buildShowdownSnapshot(
+          prev,
+          resetSeats,
+          currentBoard,
+          currentPot,
+          prev.dealerIdx
+        );
       }
 
-      const drawn = deckRef.current.slice(0, addCount).map((c) => ({ ...c, faceUp: true }));
+      const drawn = deckRef.current
+        .slice(0, addCount)
+        .map((c) => ({ ...c, faceUp: true }));
       deckRef.current = deckRef.current.slice(addCount);
       const nextBoard = [...currentBoard, ...drawn];
 
       const activeNonAllIn = resetSeats.filter((p) => !p.folded && !p.allIn);
       const nextActor =
-        activeNonAllIn.length >= 2 ? nextTurnSeat(resetSeats, dealerIdx) : null;
-
-      setPlayers(resetSeats);
-      setCommunity(nextBoard);
-      setStreet(nextStreet);
-      setCurrentBet(0);
-      setMinRaise(BIG_BLIND);
+        activeNonAllIn.length >= 2
+          ? nextTurnSeat(resetSeats, prev.dealerIdx)
+          : null;
 
       const streetLabel =
         nextStreet === 'flop' ? 'Flop' : nextStreet === 'turn' ? 'Turn' : 'River';
-      setStatusMsg(`${streetLabel} açıldı.`);
 
-      if (nextActor === null) {
-        setTurnIdx(null);
-        setAllInRunout(true);
-      } else {
-        setTurnIdx(nextActor);
-      }
+      return {
+        ...prev,
+        players: resetSeats,
+        community: nextBoard,
+        pot: currentPot,
+        street: nextStreet,
+        currentBet: 0,
+        minRaise: BIG_BLIND,
+        statusMsg: `${streetLabel} açıldı.`,
+        turnIdx: nextActor,
+        allInRunout: nextActor === null,
+      };
     },
-    [dealerIdx, resolveShowdown]
+    [buildShowdownSnapshot]
   );
-
-  // Automatic runout when everyone remaining is all-in
-  useEffect(() => {
-    if (!allInRunout || street === 'showdown') return;
-    const timer = window.setTimeout(() => {
-      if (street === 'river') {
-        resolveShowdown(players, community, pot, dealerIdx);
-      } else {
-        advanceStreet(players, street, community, pot);
-      }
-    }, 650);
-    return () => window.clearTimeout(timer);
-  }, [allInRunout, street, players, community, pot, dealerIdx, advanceStreet, resolveShowdown]);
 
   const applyPlayerAction = useCallback(
     (
@@ -718,14 +906,17 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
       action: 'fold' | 'call' | 'raise',
       raiseToAmount?: number
     ) => {
-      const actor = players[actorIdx];
-      if (!actor || actor.folded || actor.allIn || street === 'showdown') return;
+      const current = tableRef.current;
+      const actor = current.players[actorIdx];
+      if (!actor || actor.folded || actor.allIn || current.street === 'showdown') {
+        return;
+      }
 
-      let nextCurrentBet = currentBet;
-      let nextMinRaise = minRaise;
+      let nextCurrentBet = current.currentBet;
+      let nextMinRaise = current.minRaise;
       let potDelta = 0;
 
-      const updatedSeats = players.map((p) => ({ ...p }));
+      const updatedSeats = current.players.map((p) => ({ ...p }));
       const target = updatedSeats[actorIdx];
 
       if (action === 'fold') {
@@ -733,7 +924,7 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
         target.actedThisStreet = true;
         target.lastAction = 'Pas';
       } else if (action === 'call') {
-        const needed = Math.max(0, currentBet - target.bet);
+        const needed = Math.max(0, current.currentBet - target.bet);
         const paid = Math.min(needed, target.chips);
         target.chips -= paid;
         target.bet += paid;
@@ -749,7 +940,10 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
       } else {
         const desiredBet = Math.min(
           target.bet + target.chips,
-          Math.max(currentBet + minRaise, raiseToAmount ?? currentBet + minRaise)
+          Math.max(
+            current.currentBet + current.minRaise,
+            raiseToAmount ?? current.currentBet + current.minRaise
+          )
         );
         const paid = Math.max(0, desiredBet - target.bet);
         target.chips -= paid;
@@ -777,18 +971,30 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
           target.lastAction = `All-In ${target.bet}`;
         } else {
           target.lastAction =
-            currentBet === 0 ? `Bahis ${target.bet}` : `Artır ${target.bet}`;
+            current.currentBet === 0 ? `Bahis ${target.bet}` : `Artır ${target.bet}`;
         }
       }
 
-      const nextPot = pot + potDelta;
-      setPot(nextPot);
-      setCurrentBet(nextCurrentBet);
-      setMinRaise(nextMinRaise);
+      const nextPot = current.pot + potDelta;
+      const baseNext: PokerSnapshot = {
+        ...current,
+        players: updatedSeats,
+        pot: nextPot,
+        currentBet: nextCurrentBet,
+        minRaise: nextMinRaise,
+      };
 
       const remaining = updatedSeats.filter((p) => !p.folded);
       if (remaining.length === 1) {
-        resolveShowdown(updatedSeats, community, nextPot, dealerIdx);
+        commitTable(
+          buildShowdownSnapshot(
+            baseNext,
+            updatedSeats,
+            current.community,
+            nextPot,
+            current.dealerIdx
+          )
+        );
         return;
       }
 
@@ -801,133 +1007,376 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
       );
 
       if (roundDone) {
-        if (street === 'river') {
-          resolveShowdown(updatedSeats, community, nextPot, dealerIdx);
+        if (current.street === 'river') {
+          commitTable(
+            buildShowdownSnapshot(
+              baseNext,
+              updatedSeats,
+              current.community,
+              nextPot,
+              current.dealerIdx
+            )
+          );
         } else {
-          advanceStreet(updatedSeats, street, community, nextPot);
+          commitTable(
+            buildAdvanceStreetSnapshot(
+              baseNext,
+              updatedSeats,
+              current.street,
+              current.community,
+              nextPot
+            )
+          );
         }
         return;
       }
 
       const nextActor = nextTurnSeat(updatedSeats, actorIdx);
-      setPlayers(updatedSeats);
-      setTurnIdx(nextActor);
+      commitTable({
+        ...baseNext,
+        turnIdx: nextActor,
+      });
     },
-    [
-      players,
-      street,
-      currentBet,
-      minRaise,
-      pot,
-      community,
-      dealerIdx,
-      advanceStreet,
-      resolveShowdown,
-    ]
+    [buildAdvanceStreetSnapshot, buildShowdownSnapshot, commitTable]
   );
 
-  // AI Turn Timer
+  // Initialize table when mounting or when online connection / role changes
   useEffect(() => {
+    setPendingGuestMove(false);
+    if (isAuthority) {
+      const fresh = createInitialSeats(isOnline, mp);
+      const firstHand = buildHandSnapshot(fresh, 0, 1, isOnline);
+      if (firstHand) {
+        commitTable(firstHand);
+      }
+    } else {
+      const waiting = createWaitingSnapshot(true, mp);
+      tableRef.current = waiting;
+      setTable(waiting);
+      mp?.send({
+        type: 'meta',
+        gameId: POKER_GAME_ID,
+        payload: { requestSync: true },
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnline, isHost]);
+
+  // Multiplayer message subscription
+  useEffect(() => {
+    if (!mp || !isOnline) return;
+    const unsub = mp.subscribe((msg: NetMessage) => {
+      if (msg.gameId !== POKER_GAME_ID) return;
+
+      if (msg.type === 'state' && !isHost && isPokerSnapshot(msg.payload)) {
+        const normalized: PokerSnapshot = {
+          ...msg.payload,
+          players: msg.payload.players.map((p) => ({
+            ...p,
+            name: getSeatName(p.id, true, mp),
+          })),
+        };
+        tableRef.current = normalized;
+        setTable(normalized);
+        setPendingGuestMove(false);
+        return;
+      }
+
+      if (isHost && msg.type === 'meta') {
+        if (isRecord(msg.payload) && msg.payload.requestSync === true) {
+          mp.send({
+            type: 'state',
+            gameId: POKER_GAME_ID,
+            payload: tableRef.current,
+          });
+        }
+        return;
+      }
+
+      if (isHost && msg.type === 'move' && isPokerMovePayload(msg.payload)) {
+        const current = tableRef.current;
+        if (msg.payload.action === 'nextHand') {
+          if (current.street === 'showdown') {
+            const nextD = nextSeatedWithChips(current.players, current.dealerIdx);
+            const nextSnap = buildHandSnapshot(
+              current.players,
+              nextD,
+              current.handNumber + 1,
+              true
+            );
+            if (nextSnap) {
+              commitTable(nextSnap);
+            }
+          }
+          return;
+        }
+
+        if (
+          current.turnIdx === 2 &&
+          current.street !== 'showdown' &&
+          !current.allInRunout
+        ) {
+          applyPlayerAction(2, msg.payload.action, msg.payload.amount);
+        }
+        return;
+      }
+
+      if (isHost && msg.type === 'restart') {
+        const fresh = createInitialSeats(true, mp);
+        const nextSnap = buildHandSnapshot(fresh, 0, 1, true);
+        if (nextSnap) {
+          commitTable(nextSnap);
+        }
+      }
+    });
+    return unsub;
+  }, [mp, isOnline, isHost, buildHandSnapshot, commitTable, applyPlayerAction]);
+
+  const {
+    players,
+    dealerIdx,
+    sbIdx,
+    bbIdx,
+    street,
+    community,
+    pot,
+    currentBet,
+    minRaise,
+    turnIdx,
+    allInRunout,
+    winners,
+    statusMsg,
+    handNumber,
+  } = table;
+
+  // Automatic runout when everyone remaining is all-in (Authority only)
+  useEffect(() => {
+    if (!isAuthority || !allInRunout || street === 'showdown') return;
+    const timer = window.setTimeout(() => {
+      const current = tableRef.current;
+      if (current.street === 'river') {
+        commitTable(
+          buildShowdownSnapshot(
+            current,
+            current.players,
+            current.community,
+            current.pot,
+            current.dealerIdx
+          )
+        );
+      } else {
+        commitTable(
+          buildAdvanceStreetSnapshot(
+            current,
+            current.players,
+            current.street,
+            current.community,
+            current.pot
+          )
+        );
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [
+    isAuthority,
+    allInRunout,
+    street,
+    buildAdvanceStreetSnapshot,
+    buildShowdownSnapshot,
+    commitTable,
+  ]);
+
+  // AI Turn Timer (Authority only)
+  useEffect(() => {
+    if (!isAuthority) return;
     if (turnIdx === null || street === 'showdown' || allInRunout) return;
     const actor = players[turnIdx];
     if (!actor || actor.isHuman || actor.folded || actor.allIn) return;
 
     const timer = window.setTimeout(() => {
-      const toCall = Math.max(0, currentBet - actor.bet);
+      const current = tableRef.current;
+      if (
+        current.turnIdx === null ||
+        current.street === 'showdown' ||
+        current.allInRunout
+      ) {
+        return;
+      }
+      const liveActor = current.players[current.turnIdx];
+      if (!liveActor || liveActor.isHuman || liveActor.folded || liveActor.allIn) {
+        return;
+      }
+
+      const toCall = Math.max(0, current.currentBet - liveActor.bet);
       const strength =
-        street === 'preflop'
-          ? preflopStrength(actor.holeCards)
-          : postflopStrength(actor.holeCards, community);
+        current.street === 'preflop'
+          ? preflopStrength(liveActor.holeCards)
+          : postflopStrength(liveActor.holeCards, current.community);
 
       const styleOffset =
-        actor.style === 'tight' ? -0.08 : actor.style === 'aggressive' ? 0.09 : 0;
+        liveActor.style === 'tight'
+          ? -0.08
+          : liveActor.style === 'aggressive'
+            ? 0.09
+            : 0;
       const noise = (Math.random() - 0.5) * 0.14;
       const adj = Math.max(0, Math.min(1, strength + styleOffset + noise));
-      const potOdds = toCall > 0 ? toCall / Math.max(1, pot + toCall) : 0;
+      const potOdds =
+        toCall > 0 ? toCall / Math.max(1, current.pot + toCall) : 0;
 
       if (toCall === 0) {
-        if (adj > 0.68 && actor.chips >= minRaise) {
+        if (adj > 0.68 && liveActor.chips >= current.minRaise) {
           const betSize = Math.min(
-            actor.bet + actor.chips,
-            Math.max(minRaise, Math.round((pot * (adj > 0.85 ? 0.75 : 0.45)) / 10) * 10)
+            liveActor.bet + liveActor.chips,
+            Math.max(
+              current.minRaise,
+              Math.round((current.pot * (adj > 0.85 ? 0.75 : 0.45)) / 10) * 10
+            )
           );
-          applyPlayerAction(turnIdx, 'raise', betSize);
+          applyPlayerAction(current.turnIdx, 'raise', betSize);
         } else {
-          applyPlayerAction(turnIdx, 'call');
+          applyPlayerAction(current.turnIdx, 'call');
         }
         return;
       }
 
       if (adj < potOdds * 0.85 && toCall > BIG_BLIND && adj < 0.42) {
-        applyPlayerAction(turnIdx, 'fold');
+        applyPlayerAction(current.turnIdx, 'fold');
         return;
       }
 
-      if (adj > 0.78 && actor.chips > toCall + minRaise && Math.random() < 0.55) {
+      if (
+        adj > 0.78 &&
+        liveActor.chips > toCall + current.minRaise &&
+        Math.random() < 0.55
+      ) {
         const targetRaise = Math.min(
-          actor.bet + actor.chips,
-          currentBet + Math.max(minRaise, Math.round((pot * 0.5) / 10) * 10)
+          liveActor.bet + liveActor.chips,
+          current.currentBet +
+            Math.max(current.minRaise, Math.round((current.pot * 0.5) / 10) * 10)
         );
-        applyPlayerAction(turnIdx, 'raise', targetRaise);
+        applyPlayerAction(current.turnIdx, 'raise', targetRaise);
         return;
       }
 
       if (adj < 0.28 && toCall > BIG_BLIND * 2) {
-        applyPlayerAction(turnIdx, 'fold');
+        applyPlayerAction(current.turnIdx, 'fold');
         return;
       }
 
-      applyPlayerAction(turnIdx, 'call');
+      applyPlayerAction(current.turnIdx, 'call');
     }, 620);
 
     return () => window.clearTimeout(timer);
-  }, [
-    turnIdx,
-    street,
-    allInRunout,
-    players,
-    currentBet,
-    minRaise,
-    pot,
-    community,
-    applyPlayerAction,
-  ]);
+  }, [isAuthority, turnIdx, street, allInRunout, players, applyPlayerAction]);
 
-  const human = players[0];
-  const isHumanTurn =
-    turnIdx === 0 && street !== 'showdown' && !allInRunout && !human.folded;
-  const toCall = Math.max(0, currentBet - human.bet);
-  const maxHumanTotalBet = human.bet + human.chips;
-  const minRaiseTo = Math.min(maxHumanTotalBet, currentBet + minRaise);
-  const canRaise = isHumanTurn && human.chips > toCall && maxHumanTotalBet > currentBet;
+  const myPlayer = players[mySeat];
+  const isMyTurn =
+    turnIdx === mySeat &&
+    street !== 'showdown' &&
+    !allInRunout &&
+    !myPlayer.folded &&
+    !(isOnline && !isHost && pendingGuestMove);
+  const toCall = Math.max(0, currentBet - myPlayer.bet);
+  const maxMyTotalBet = myPlayer.bet + myPlayer.chips;
+  const minRaiseTo = Math.min(maxMyTotalBet, currentBet + minRaise);
+  const canRaise =
+    isMyTurn && myPlayer.chips > toCall && maxMyTotalBet > currentBet;
 
   useEffect(() => {
     setRaiseSlider(minRaiseTo);
   }, [minRaiseTo, turnIdx, street]);
 
-  const humanLiveEval = useMemo(() => {
-    if (human.holeCards.length === 0 || community.length < 3) return null;
-    return evaluateBestHand([...human.holeCards, ...community]);
-  }, [human.holeCards, community]);
+  const myLiveEval = useMemo(() => {
+    if (myPlayer.holeCards.length === 0 || community.length < 3) return null;
+    return evaluateBestHand([...myPlayer.holeCards, ...community]);
+  }, [myPlayer.holeCards, community]);
 
-  const humanBusted = street === 'showdown' && human.chips <= 0;
-  const allAisBusted =
+  const aliveCount = useMemo(
+    () => players.filter((p) => p.chips > 0).length,
+    [players]
+  );
+  const myBusted = street === 'showdown' && myPlayer.chips <= 0;
+  const allOthersBusted =
     street === 'showdown' &&
-    human.chips > 0 &&
-    players.slice(1).every((p) => p.chips <= 0);
+    myPlayer.chips > 0 &&
+    players.filter((p) => p.id !== mySeat).every((p) => p.chips <= 0);
+  const canContinueNextHand = isOnline
+    ? aliveCount >= 2
+    : aliveCount >= 2 && players[0].chips > 0;
+
+  const handleActionClick = useCallback(
+    (action: 'fold' | 'call' | 'raise', amount?: number) => {
+      if (!isMyTurn) return;
+      if (isOnline && !isHost) {
+        if (pendingGuestMove) return;
+        setPendingGuestMove(true);
+        mp?.send({
+          type: 'move',
+          gameId: POKER_GAME_ID,
+          payload: action === 'raise' ? { action: 'raise', amount } : { action },
+        });
+        return;
+      }
+      applyPlayerAction(mySeat, action, amount);
+    },
+    [isMyTurn, isOnline, isHost, pendingGuestMove, mp, applyPlayerAction, mySeat]
+  );
 
   const handleNextHand = useCallback(() => {
-    const nextD = nextSeatedWithChips(players, dealerIdx);
-    startHand(players, nextD, handNumber + 1);
-  }, [players, dealerIdx, handNumber, startHand]);
+    if (isOnline && !isHost) {
+      if (pendingGuestMove) return;
+      setPendingGuestMove(true);
+      mp?.send({
+        type: 'move',
+        gameId: POKER_GAME_ID,
+        payload: { action: 'nextHand' },
+      });
+      return;
+    }
+    const current = tableRef.current;
+    const nextD = nextSeatedWithChips(current.players, current.dealerIdx);
+    const nextSnap = buildHandSnapshot(
+      current.players,
+      nextD,
+      current.handNumber + 1,
+      isOnline
+    );
+    if (nextSnap) {
+      commitTable(nextSnap);
+    }
+  }, [isOnline, isHost, pendingGuestMove, mp, buildHandSnapshot, commitTable]);
 
   const handleRestartTable = useCallback(() => {
-    const fresh = createInitialSeats();
-    startHand(fresh, 0, 1);
-  }, [startHand]);
+    if (isOnline && !isHost) {
+      mp?.send({
+        type: 'restart',
+        gameId: POKER_GAME_ID,
+        payload: {},
+      });
+      return;
+    }
+    const fresh = createInitialSeats(isOnline, mp);
+    const nextSnap = buildHandSnapshot(fresh, 0, 1, isOnline);
+    if (nextSnap) {
+      commitTable(nextSnap);
+    }
+  }, [isOnline, isHost, mp, buildHandSnapshot, commitTable]);
 
-  const aiPlayers = players.slice(1);
-  const winnerIds = useMemo(() => new Set(winners.map((w) => w.playerId)), [winners]);
+  const topSeats = useMemo(
+    () => [
+      players[(mySeat + 1) % 4],
+      players[(mySeat + 2) % 4],
+      players[(mySeat + 3) % 4],
+    ],
+    [players, mySeat]
+  );
+  const winnerIds = useMemo(
+    () => new Set(winners.map((w) => w.playerId)),
+    [winners]
+  );
+  const singleFoldWin =
+    winners.length === 1 && winners[0].handName === 'Rakipler Pas Geçti';
 
   return (
     <div className="min-h-dvh felt-table text-white flex flex-col safe-top safe-bottom">
@@ -952,10 +1401,27 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {isOnline ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-xs font-semibold">
+              <Wifi className="w-3.5 h-3.5 text-emerald-300" />
+              <span>Online Masa: 2 Oyuncu + 2 AI</span>
+            </span>
+          ) : (
+            onOpenWifi && (
+              <button
+                type="button"
+                onClick={onOpenWifi}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white transition cursor-pointer"
+              >
+                <Wifi className="w-3.5 h-3.5 text-emerald-300" />
+                <span>WiFi / Online</span>
+              </button>
+            )
+          )}
           <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/40 border border-amber-400/35 text-xs sm:text-sm font-bold text-amber-300">
             <Coins className="w-4 h-4" />
-            <span>{human.chips}₺</span>
+            <span>{myPlayer.chips}₺</span>
           </div>
           <button
             type="button"
@@ -970,42 +1436,48 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
 
       {/* Main Table */}
       <main className="flex-1 w-full max-w-5xl mx-auto px-2.5 sm:px-4 pb-5 flex flex-col justify-between gap-3">
-        {/* 3 AI Opponents Row */}
+        {/* 3 Opponent Seats Row (Rotated relative to mySeat) */}
         <section className="grid grid-cols-3 gap-1.5 sm:gap-3">
-          {aiPlayers.map((ai) => {
-            const isTurn = turnIdx === ai.id && street !== 'showdown';
-            const isWinner = winnerIds.has(ai.id);
-            const showCards = street === 'showdown' && !ai.folded;
+          {topSeats.map((seat) => {
+            const isTurn = turnIdx === seat.id && street !== 'showdown';
+            const isWinner = winnerIds.has(seat.id);
+            const showCards =
+              street === 'showdown' && !seat.folded && !singleFoldWin;
+            const seatName = getSeatName(seat.id, isOnline, mp);
             return (
               <div
-                key={ai.id}
+                key={seat.id}
                 className={`rounded-2xl p-2 sm:p-3 border transition flex flex-col items-center gap-1.5 ${
                   isWinner
                     ? 'bg-amber-500/20 border-amber-400 shadow-lg shadow-amber-500/20'
                     : isTurn
                       ? 'bg-emerald-950/75 border-amber-400'
-                      : ai.folded
+                      : seat.folded
                         ? 'bg-black/25 border-white/5 opacity-60'
                         : 'bg-black/30 border-white/12'
                 }`}
               >
                 <div className="w-full flex items-center justify-between gap-1 text-[11px] sm:text-xs">
                   <span className="font-bold flex items-center gap-1 truncate">
-                    <Cpu className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                    <span className="truncate">{ai.name}</span>
+                    {seat.isHuman ? (
+                      <User className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    ) : (
+                      <Cpu className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                    )}
+                    <span className="truncate">{seatName}</span>
                   </span>
                   <div className="flex items-center gap-1 shrink-0">
-                    {dealerIdx === ai.id && (
+                    {dealerIdx === seat.id && (
                       <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-extrabold text-[9px]">
                         D
                       </span>
                     )}
-                    {sbIdx === ai.id && (
+                    {sbIdx === seat.id && (
                       <span className="px-1 py-0.5 rounded bg-sky-500/30 text-sky-200 font-bold text-[9px]">
                         SB
                       </span>
                     )}
-                    {bbIdx === ai.id && (
+                    {bbIdx === seat.id && (
                       <span className="px-1 py-0.5 rounded bg-purple-500/30 text-purple-200 font-bold text-[9px]">
                         BB
                       </span>
@@ -1014,13 +1486,13 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
                 </div>
 
                 <div className="text-xs font-bold text-amber-300 tabular-nums">
-                  {ai.chips}₺
+                  {seat.chips}₺
                 </div>
 
                 {/* Mini Hole Cards */}
                 <div className="flex items-center justify-center gap-1">
-                  {ai.holeCards.length > 0 ? (
-                    ai.holeCards.map((c) => (
+                  {seat.holeCards.length > 0 ? (
+                    seat.holeCards.map((c) => (
                       <PlayingCard
                         key={c.id}
                         card={c}
@@ -1031,15 +1503,15 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
                     ))
                   ) : (
                     <div className="h-13 sm:h-16 flex items-center text-[10px] text-white/35">
-                      Elendi
+                      {handNumber === 0 ? 'Bekleniyor' : 'Elendi'}
                     </div>
                   )}
                 </div>
 
                 <div className="min-h-[20px] flex items-center justify-center">
-                  {ai.lastAction && (
+                  {seat.lastAction && (
                     <span className="px-2 py-0.5 rounded-full bg-black/45 border border-white/10 text-[10px] font-semibold text-emerald-100">
-                      {ai.lastAction}
+                      {seat.lastAction}
                     </span>
                   )}
                 </div>
@@ -1100,55 +1572,67 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
           {/* Showdown Winner Cards */}
           {street === 'showdown' && winners.length > 0 && (
             <div className="w-full max-w-xl flex flex-col gap-1.5">
-              {winners.map((w) => (
-                <div
-                  key={w.playerId}
-                  className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-between gap-2 text-xs sm:text-sm"
-                >
-                  <div className="flex items-center gap-2">
-                    <Award className="w-4 h-4 text-amber-300 shrink-0" />
-                    <span>
-                      <strong className="text-white">{w.playerName}</strong> —{' '}
-                      <span className="text-amber-200 font-semibold">{w.handName}</span>{' '}
-                      <span className="text-white/70 text-xs">({w.detail})</span>
+              {winners.map((w) => {
+                const winnerDisplayName = getSeatName(w.playerId, isOnline, mp);
+                return (
+                  <div
+                    key={w.playerId}
+                    className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-between gap-2 text-xs sm:text-sm"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Award className="w-4 h-4 text-amber-300 shrink-0" />
+                      <span>
+                        <strong className="text-white">{winnerDisplayName}</strong>{' '}
+                        —{' '}
+                        <span className="text-amber-200 font-semibold">
+                          {w.handName}
+                        </span>{' '}
+                        <span className="text-white/70 text-xs">({w.detail})</span>
+                      </span>
+                    </div>
+                    <span className="font-extrabold text-emerald-300 shrink-0">
+                      +{w.amount}₺
                     </span>
                   </div>
-                  <span className="font-extrabold text-emerald-300 shrink-0">
-                    +{w.amount}₺
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
 
-        {/* Human Seat + Action Bar */}
+        {/* Bottom Seat (mySeat) + Action Bar */}
         <section className="rounded-2xl bg-black/35 border border-white/15 p-3 sm:p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {/* Human Info & Hole Cards */}
+            {/* My Info & Hole Cards */}
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-1.5">
-                {human.holeCards.map((c) => (
-                  <div key={c.id} className="animate-pop">
-                    <PlayingCard card={c} />
+                {myPlayer.holeCards.length > 0 ? (
+                  myPlayer.holeCards.map((c) => (
+                    <div key={c.id} className="animate-pop">
+                      <PlayingCard card={{ ...c, faceUp: true }} />
+                    </div>
+                  ))
+                ) : (
+                  <div className="h-20 sm:h-26 flex items-center px-3 text-xs text-white/40">
+                    {handNumber === 0 ? 'Masa bekleniyor...' : 'Elendi'}
                   </div>
-                ))}
+                )}
               </div>
               <div className="flex flex-col gap-1">
                 <div className="flex items-center gap-1.5 text-sm font-bold">
                   <User className="w-4 h-4 text-amber-300" />
-                  <span>Sen</span>
-                  {dealerIdx === 0 && (
+                  <span>{getSeatName(mySeat, isOnline, mp)}</span>
+                  {dealerIdx === mySeat && (
                     <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-extrabold text-[10px]">
                       D
                     </span>
                   )}
-                  {sbIdx === 0 && (
+                  {sbIdx === mySeat && (
                     <span className="px-1.5 py-0.5 rounded bg-sky-500/30 text-sky-200 text-[10px]">
                       SB
                     </span>
                   )}
-                  {bbIdx === 0 && (
+                  {bbIdx === mySeat && (
                     <span className="px-1.5 py-0.5 rounded bg-purple-500/30 text-purple-200 text-[10px]">
                       BB
                     </span>
@@ -1156,26 +1640,26 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
                 </div>
 
                 <div className="text-xs text-slate-300">
-                  Çip: <strong className="text-amber-300">{human.chips}₺</strong>
-                  {human.bet > 0 && (
+                  Çip: <strong className="text-amber-300">{myPlayer.chips}₺</strong>
+                  {myPlayer.bet > 0 && (
                     <span className="ml-2 text-emerald-300">
-                      Masadaki Bahis: {human.bet}₺
+                      Masadaki Bahis: {myPlayer.bet}₺
                     </span>
                   )}
                 </div>
 
-                {humanLiveEval && !human.folded && (
+                {myLiveEval && !myPlayer.folded && (
                   <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-[11px] font-bold text-emerald-200 w-fit">
                     <Sparkles className="w-3 h-3" />
                     <span>
-                      {humanLiveEval.nameTr} ({humanLiveEval.detailTr})
+                      {myLiveEval.nameTr} ({myLiveEval.detailTr})
                     </span>
                   </div>
                 )}
 
-                {human.lastAction && (
+                {myPlayer.lastAction && (
                   <span className="text-[11px] text-white/70">
-                    Son aksiyon: <strong>{human.lastAction}</strong>
+                    Son aksiyon: <strong>{myPlayer.lastAction}</strong>
                   </span>
                 )}
               </div>
@@ -1184,15 +1668,7 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
             {/* Action Buttons or Next Hand */}
             {street === 'showdown' ? (
               <div className="w-full sm:w-auto flex flex-col sm:flex-row gap-2">
-                {humanBusted ? (
-                  <button
-                    type="button"
-                    onClick={handleRestartTable}
-                    className="px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 font-extrabold text-sm cursor-pointer"
-                  >
-                    Çiplerin Bitti — Masayı Yeniden Başlat (1000₺)
-                  </button>
-                ) : allAisBusted ? (
+                {allOthersBusted ? (
                   <button
                     type="button"
                     onClick={handleRestartTable}
@@ -1200,22 +1676,42 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
                   >
                     Tüm Rakipleri Eledin! Yeni Masa Başlat
                   </button>
-                ) : (
+                ) : !canContinueNextHand || (myBusted && !isOnline) ? (
                   <button
                     type="button"
-                    onClick={handleNextHand}
-                    className="px-6 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 font-extrabold text-sm hover:brightness-105 transition cursor-pointer"
+                    onClick={handleRestartTable}
+                    className="px-5 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 font-extrabold text-sm cursor-pointer"
                   >
-                    Sonraki El →
+                    Çiplerin Bitti — Masayı Yeniden Başlat (1000₺)
                   </button>
+                ) : (
+                  <>
+                    {myBusted && (
+                      <button
+                        type="button"
+                        onClick={handleRestartTable}
+                        className="px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-sm cursor-pointer"
+                      >
+                        Masayı Yeniden Başlat (1000₺)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isOnline && !isHost && pendingGuestMove}
+                      onClick={handleNextHand}
+                      className="px-6 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 font-extrabold text-sm hover:brightness-105 disabled:opacity-50 transition cursor-pointer"
+                    >
+                      Sonraki El →
+                    </button>
+                  </>
                 )}
               </div>
-            ) : isHumanTurn ? (
+            ) : isMyTurn ? (
               <div className="w-full lg:w-auto flex-1 flex flex-col gap-2">
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
-                    onClick={() => applyPlayerAction(0, 'fold')}
+                    onClick={() => handleActionClick('fold')}
                     className="py-2.5 px-3 rounded-xl bg-rose-600/85 hover:bg-rose-500 font-bold text-xs sm:text-sm transition cursor-pointer"
                   >
                     Pas (Fold)
@@ -1223,20 +1719,20 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
 
                   <button
                     type="button"
-                    onClick={() => applyPlayerAction(0, 'call')}
+                    onClick={() => handleActionClick('call')}
                     className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-bold text-xs sm:text-sm transition cursor-pointer"
                   >
                     {toCall === 0
                       ? 'Gör (Check)'
-                      : human.chips <= toCall
-                        ? `All-In (${human.chips}₺)`
+                      : myPlayer.chips <= toCall
+                        ? `All-In (${myPlayer.chips}₺)`
                         : `Öde (${toCall}₺)`}
                   </button>
 
                   <button
                     type="button"
                     disabled={!canRaise}
-                    onClick={() => applyPlayerAction(0, 'raise', raiseSlider)}
+                    onClick={() => handleActionClick('raise', raiseSlider)}
                     className="py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:opacity-35 disabled:cursor-not-allowed font-extrabold text-xs sm:text-sm transition cursor-pointer"
                   >
                     {currentBet === 0 ? `Bahis ${raiseSlider}₺` : `Artır ${raiseSlider}₺`}
@@ -1248,7 +1744,7 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
                     <input
                       type="range"
                       min={minRaiseTo}
-                      max={maxHumanTotalBet}
+                      max={maxMyTotalBet}
                       step={10}
                       value={raiseSlider}
                       onChange={(e) => setRaiseSlider(Number(e.target.value))}
@@ -1267,7 +1763,7 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
                         onClick={() =>
                           setRaiseSlider(
                             Math.min(
-                              maxHumanTotalBet,
+                              maxMyTotalBet,
                               Math.max(
                                 minRaiseTo,
                                 Math.round((currentBet + pot * 0.5) / 10) * 10
@@ -1284,7 +1780,7 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
                         onClick={() =>
                           setRaiseSlider(
                             Math.min(
-                              maxHumanTotalBet,
+                              maxMyTotalBet,
                               Math.max(
                                 minRaiseTo,
                                 Math.round((currentBet + pot) / 10) * 10
@@ -1298,7 +1794,7 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setRaiseSlider(maxHumanTotalBet)}
+                        onClick={() => setRaiseSlider(maxMyTotalBet)}
                         className="px-2 py-1 rounded-lg bg-rose-500/30 hover:bg-rose-500/45 text-rose-200 text-[11px] font-bold cursor-pointer"
                       >
                         All-In
@@ -1309,11 +1805,15 @@ export const PokerGame: React.FC<PokerGameProps> = ({ onBackToHub }) => {
               </div>
             ) : (
               <div className="text-xs sm:text-sm text-emerald-200/80 font-medium">
-                {allInRunout
-                  ? 'All-In! Kalan kartlar açılıyor...'
-                  : human.folded
-                    ? 'Bu elden çekildiniz, rakipler oynuyor...'
-                    : 'Rakipler düşünüyor...'}
+                {handNumber === 0 && isOnline && !isHost
+                  ? 'Ev sahibinden masa durumu bekleniyor...'
+                  : allInRunout
+                    ? 'All-In! Kalan kartlar açılıyor...'
+                    : myPlayer.folded
+                      ? 'Bu elden çekildiniz, masa oynuyor...'
+                      : turnIdx !== null
+                        ? `${getSeatName(turnIdx, isOnline, mp)} düşünüyor...`
+                        : 'Rakipler düşünüyor...'}
               </div>
             )}
           </div>
