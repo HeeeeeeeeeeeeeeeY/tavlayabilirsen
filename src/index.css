@@ -1,0 +1,55 @@
+@import "tailwindcss";
+@import "./theme/themeStyles.css";
+
+@layer base {
+  html,
+  body {
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+}
+
+body {
+  background-image: var(--theme-pattern), var(--bg-body);
+  background-size: var(--theme-pattern-size), cover;
+  background-repeat: repeat, no-repeat;
+  background-attachment: fixed, fixed;
+  color: var(--text-main);
+  font-family: var(--font-body);
+  min-height: 100dvh;
+  transition: color 0.2s ease;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.felt-table {
+  background-image: var(--theme-pattern), var(--felt-bg);
+  background-size: var(--theme-pattern-size), 100% 100%;
+  background-repeat: repeat, no-repeat;
+}
+
+.wood-frame {
+  background: var(--wood-frame);
+}
+
+@keyframes popIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.94) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-pop {
+  animation: popIn 0.2s ease-out;
+}

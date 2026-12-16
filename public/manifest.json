@@ -1,0 +1,18 @@
+{
+  "name": "Masa & Kart Oyunları Merkezi",
+  "short_name": "Oyun Merkezi",
+  "description": "Tavla, Türk Daması, Satranç, Sudoku ve 8 klasik kart oyunu — WiFi ile eşleşmeli PWA.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#020617",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,351 @@
+/* ==========================================================================
+   Oyun Merkezi — 8 Tema Tasarım Sistemi & SVG Doku Kütüphanesi
+   ========================================================================== */
+
+:root,
+[data-theme='emerald'] {
+  --bg-body: radial-gradient(circle at 50% 0%, #065f46 0%, #022c22 36%, #020617 78%);
+  --bg-header: rgba(2, 16, 18, 0.84);
+  --bg-card: linear-gradient(155deg, rgba(6, 78, 59, 0.42) 0%, rgba(15, 23, 42, 0.86) 100%);
+  --border-card: rgba(16, 185, 129, 0.28);
+  --text-main: #f8fafc;
+  --text-muted: #a7f3d0;
+  --accent: #10b981;
+  --felt-bg: radial-gradient(circle at center, #065f46 0%, #064e3b 55%, #022c22 100%);
+  --wood-frame: linear-gradient(145deg, #5c3317 0%, #3b1e0a 100%);
+  --radius-ui: 1rem;
+  --shadow-ui: 0 14px 34px -10px rgba(2, 6, 23, 0.72), 0 0 0 1px rgba(251, 191, 36, 0.08);
+  --font-display: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-body: ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --theme-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cpath d='M16 0L32 16L16 32L0 16Z' fill='none' stroke='%2310b981' stroke-opacity='0.08' stroke-width='1'/%3E%3Ccircle cx='16' cy='16' r='1.2' fill='%23fbbf24' fill-opacity='0.14'/%3E%3C/svg%3E");
+  --theme-pattern-size: 32px 32px;
+  --theme-card-hover-shadow: 0 20px 38px -12px rgba(16, 185, 129, 0.25), 0 0 0 1px rgba(251, 191, 36, 0.28);
+  --theme-card-hover-border: rgba(251, 191, 36, 0.55);
+  --theme-surface-bg: rgba(6, 36, 30, 0.76);
+}
+
+/* --------------------------------------------------------------------------
+   2. Ahşap Atölye (Wood)
+   -------------------------------------------------------------------------- */
+[data-theme='wood'] {
+  --bg-body: radial-gradient(circle at 50% 0%, #4a2c1a 0%, #2c1810 48%, #160c08 100%);
+  --bg-header: rgba(34, 19, 12, 0.9);
+  --bg-card: linear-gradient(160deg, rgba(88, 52, 30, 0.72) 0%, rgba(36, 20, 12, 0.92) 100%);
+  --border-card: rgba(212, 163, 115, 0.36);
+  --text-main: #f5ebe0;
+  --text-muted: #ddb892;
+  --accent: #d4a373;
+  --felt-bg: radial-gradient(circle at center, #6c4024 0%, #4e2d18 60%, #321b0d 100%);
+  --wood-frame: linear-gradient(145deg, #6b3e23 0%, #3b2112 52%, #24130a 100%);
+  --radius-ui: 0.875rem;
+  --shadow-ui: 0 16px 32px -10px rgba(15, 7, 3, 0.78), inset 0 1px 0 rgba(245, 235, 224, 0.12);
+  --font-display: 'Playfair Display', Georgia, serif;
+  --font-body: ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --theme-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='48' viewBox='0 0 96 48'%3E%3Cpath d='M0 8 C24 2, 48 14, 96 8 M0 20 C30 26, 66 14, 96 22 M0 34 C22 28, 58 40, 96 34 M0 44 C36 47, 68 39, 96 45' fill='none' stroke='%23d4a373' stroke-opacity='0.11' stroke-width='1.1'/%3E%3Cpath d='M18 14 Q42 10 64 15' fill='none' stroke='%23f5ebe0' stroke-opacity='0.05' stroke-width='0.8'/%3E%3C/svg%3E");
+  --theme-pattern-size: 96px 48px;
+  --theme-card-hover-shadow: 0 18px 34px -10px rgba(212, 163, 115, 0.22), inset 0 1px 0 rgba(245, 235, 224, 0.2);
+  --theme-card-hover-border: rgba(245, 158, 11, 0.55);
+  --theme-surface-bg: rgba(44, 24, 16, 0.85);
+}
+
+/* --------------------------------------------------------------------------
+   3. Puro & Viski (Whiskey)
+   -------------------------------------------------------------------------- */
+[data-theme='whiskey'] {
+  --bg-body: radial-gradient(circle at 50% 0%, #3d1c10 0%, #1f110b 45%, #0e0705 100%);
+  --bg-header: rgba(22, 11, 8, 0.9);
+  --bg-card: linear-gradient(155deg, rgba(64, 30, 17, 0.72) 0%, rgba(20, 10, 7, 0.94) 100%);
+  --border-card: rgba(217, 119, 6, 0.36);
+  --text-main: #fef3c7;
+  --text-muted: #e5b87c;
+  --accent: #f59e0b;
+  --felt-bg: radial-gradient(circle at center, #3b1d11 0%, #2b160d 58%, #160a06 100%);
+  --wood-frame: linear-gradient(145deg, #431d10 0%, #1c0f0a 100%);
+  --radius-ui: 0.75rem;
+  --shadow-ui: 0 18px 36px -12px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(253, 230, 138, 0.1);
+  --font-display: 'Cinzel', 'Playfair Display', Georgia, serif;
+  --font-body: ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --theme-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cpath d='M14 2L26 14L14 26L2 14Z' fill='none' stroke='%23d97706' stroke-opacity='0.1' stroke-width='0.9'/%3E%3Ccircle cx='7' cy='7' r='0.9' fill='%23fde68a' fill-opacity='0.09'/%3E%3Ccircle cx='21' cy='21' r='0.9' fill='%23fde68a' fill-opacity='0.09'/%3E%3Ccircle cx='21' cy='7' r='0.6' fill='%23b45309' fill-opacity='0.12'/%3E%3Ccircle cx='7' cy='21' r='0.6' fill='%23b45309' fill-opacity='0.12'/%3E%3C/svg%3E");
+  --theme-pattern-size: 28px 28px;
+  --theme-card-hover-shadow: 0 20px 38px -12px rgba(245, 158, 11, 0.25), inset 0 1px 0 rgba(253, 230, 138, 0.22);
+  --theme-card-hover-border: rgba(251, 191, 36, 0.62);
+  --theme-surface-bg: rgba(28, 15, 10, 0.88);
+}
+
+/* --------------------------------------------------------------------------
+   4. Vahşi Batı (Cowboy)
+   -------------------------------------------------------------------------- */
+[data-theme='cowboy'] {
+  --bg-body: radial-gradient(circle at 50% 0%, #7c2d12 0%, #3f1d0b 48%, #1a0b04 100%);
+  --bg-header: rgba(48, 20, 8, 0.9);
+  --bg-card: linear-gradient(155deg, rgba(124, 45, 18, 0.68) 0%, rgba(45, 18, 8, 0.92) 100%);
+  --border-card: rgba(245, 158, 11, 0.42);
+  --text-main: #fef3c7;
+  --text-muted: #fdba74;
+  --accent: #ea580c;
+  --felt-bg: radial-gradient(circle at center, #72361a 0%, #5c2b14 58%, #341608 100%);
+  --wood-frame: linear-gradient(145deg, #69270c 0%, #431407 100%);
+  --radius-ui: 0.625rem;
+  --shadow-ui: 0 14px 28px -10px rgba(26, 11, 4, 0.85), inset 0 0 0 1px rgba(250, 204, 21, 0.12);
+  --font-display: 'Rye', Georgia, serif;
+  --font-body: ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --theme-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' viewBox='0 0 36 36'%3E%3Cpath d='M18 2L34 18L18 34L2 18Z' fill='none' stroke='%23f59e0b' stroke-opacity='0.14' stroke-width='1.1' stroke-dasharray='3 2.5'/%3E%3Ccircle cx='18' cy='18' r='1.3' fill='%23fef3c7' fill-opacity='0.12'/%3E%3C/svg%3E");
+  --theme-pattern-size: 36px 36px;
+  --theme-card-hover-shadow: 0 18px 34px -10px rgba(234, 88, 12, 0.3), inset 0 0 0 1px rgba(250, 204, 21, 0.25);
+  --theme-card-hover-border: rgba(250, 204, 21, 0.65);
+  --theme-surface-bg: rgba(63, 29, 11, 0.86);
+}
+
+/* --------------------------------------------------------------------------
+   5. Derin Uzay (Space)
+   -------------------------------------------------------------------------- */
+[data-theme='space'] {
+  --bg-body: radial-gradient(circle at 20% 0%, #1e1b4b 0%, #090d24 45%, #030612 100%);
+  --bg-header: rgba(5, 8, 22, 0.86);
+  --bg-card: linear-gradient(155deg, rgba(17, 24, 58, 0.78) 0%, rgba(5, 8, 22, 0.92) 100%);
+  --border-card: rgba(34, 211, 238, 0.38);
+  --text-main: #ecfeff;
+  --text-muted: #a5b4fc;
+  --accent: #22d3ee;
+  --felt-bg: radial-gradient(circle at center, #141c45 0%, #0b102b 60%, #050816 100%);
+  --wood-frame: linear-gradient(145deg, #172047 0%, #090d24 100%);
+  --radius-ui: 0.875rem;
+  --shadow-ui: 0 0 20px rgba(34, 211, 238, 0.14), 0 16px 32px -12px rgba(2, 6, 23, 0.9);
+  --font-display: 'Orbitron', ui-sans-serif, sans-serif;
+  --font-body: ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --theme-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cpath d='M64 0H0V64' fill='none' stroke='%2322d3ee' stroke-opacity='0.09' stroke-width='0.75'/%3E%3Ccircle cx='12' cy='18' r='1.1' fill='%23ecfeff' fill-opacity='0.28'/%3E%3Ccircle cx='46' cy='10' r='0.8' fill='%23c084fc' fill-opacity='0.34'/%3E%3Ccircle cx='34' cy='48' r='1.2' fill='%2322d3ee' fill-opacity='0.26'/%3E%3Ccircle cx='56' cy='38' r='0.7' fill='%23ecfeff' fill-opacity='0.22'/%3E%3C/svg%3E");
+  --theme-pattern-size: 64px 64px;
+  --theme-card-hover-shadow: 0 0 24px rgba(34, 211, 238, 0.24), 0 0 12px rgba(192, 132, 252, 0.18);
+  --theme-card-hover-border: rgba(34, 211, 238, 0.72);
+  --theme-surface-bg: rgba(9, 13, 36, 0.85);
+}
+
+/* --------------------------------------------------------------------------
+   6. Cyber Sakura (Anime)
+   -------------------------------------------------------------------------- */
+[data-theme='anime'] {
+  --bg-body: radial-gradient(circle at 80% 0%, #701a75 0%, #2e1065 44%, #0f172a 100%);
+  --bg-header: rgba(30, 27, 75, 0.92);
+  --bg-card: linear-gradient(150deg, rgba(76, 29, 149, 0.84) 0%, rgba(15, 23, 42, 0.94) 100%);
+  --border-card: #f472b6;
+  --text-main: #fdf2f8;
+  --text-muted: #f9a8d4;
+  --accent: #f472b6;
+  --felt-bg: radial-gradient(circle at center, #4c1d95 0%, #2e1065 60%, #1e1b4b 100%);
+  --wood-frame: linear-gradient(145deg, #3b1c71 0%, #1e1b4b 100%);
+  --radius-ui: 0.75rem;
+  --shadow-ui: 4px 4px 0px rgba(236, 72, 153, 0.45);
+  --font-display: 'Orbitron', ui-sans-serif, sans-serif;
+  --font-body: ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --theme-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='4' cy='4' r='1.35' fill='%23f472b6' fill-opacity='0.14'/%3E%3Ccircle cx='12' cy='12' r='1.35' fill='%2338bdf8' fill-opacity='0.14'/%3E%3C/svg%3E");
+  --theme-pattern-size: 16px 16px;
+  --theme-card-hover-shadow: 6px 6px 0px rgba(236, 72, 153, 0.65);
+  --theme-card-hover-border: #38bdf8;
+  --theme-surface-bg: rgba(30, 27, 75, 0.9);
+}
+
+/* --------------------------------------------------------------------------
+   7. Türk Kültürü (Turkish)
+   -------------------------------------------------------------------------- */
+[data-theme='turkish'] {
+  --bg-body: radial-gradient(circle at 50% 0%, #0e7490 0%, #0c2d48 48%, #07192c 100%);
+  --bg-header: rgba(10, 35, 58, 0.9);
+  --bg-card: linear-gradient(155deg, rgba(17, 63, 103, 0.76) 0%, rgba(10, 34, 56, 0.92) 100%);
+  --border-card: rgba(245, 158, 11, 0.42);
+  --text-main: #fffbeb;
+  --text-muted: #bae6fd;
+  --accent: #06b6d4;
+  --felt-bg: radial-gradient(circle at center, #155e75 0%, #113f67 58%, #09243d 100%);
+  --wood-frame: linear-gradient(145deg, #134066 0%, #0c2d48 100%);
+  --radius-ui: 0.95rem;
+  --shadow-ui: 0 16px 32px -10px rgba(5, 18, 34, 0.84), inset 0 0 0 1px rgba(6, 182, 212, 0.16);
+  --font-display: 'Cinzel', Georgia, serif;
+  --font-body: ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --theme-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'%3E%3Cpolygon points='24,4 29,15 40,10 33,21 44,24 33,27 40,38 29,33 24,44 19,33 8,38 15,27 4,24 15,21 8,10 19,15' fill='none' stroke='%2322d3ee' stroke-opacity='0.11' stroke-width='0.95'/%3E%3Ccircle cx='24' cy='24' r='3.5' fill='none' stroke='%23fbbf24' stroke-opacity='0.13' stroke-width='0.9'/%3E%3C/svg%3E");
+  --theme-pattern-size: 48px 48px;
+  --theme-card-hover-shadow: 0 18px 34px -10px rgba(6, 182, 212, 0.25), inset 0 0 0 1px rgba(251, 191, 36, 0.35);
+  --theme-card-hover-border: rgba(251, 191, 36, 0.65);
+  --theme-surface-bg: rgba(12, 45, 72, 0.86);
+}
+
+/* --------------------------------------------------------------------------
+   8. Pixel Arcade (Pixel)
+   -------------------------------------------------------------------------- */
+[data-theme='pixel'] {
+  --bg-body: linear-gradient(180deg, #111827 0%, #0f172a 100%);
+  --bg-header: #0b1120;
+  --bg-card: #1f2937;
+  --border-card: #4ade80;
+  --text-main: #f0fdf4;
+  --text-muted: #86efac;
+  --accent: #4ade80;
+  --felt-bg: linear-gradient(180deg, #111827 0%, #0b1120 100%);
+  --wood-frame: linear-gradient(180deg, #1f2937 0%, #111827 100%);
+  --radius-ui: 2px;
+  --shadow-ui: 4px 4px 0px #000000;
+  --font-display: 'Silkscreen', monospace;
+  --font-body: 'Silkscreen', monospace;
+
+  --theme-pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M16 0H0V16' fill='none' stroke='%234ade80' stroke-opacity='0.09' stroke-width='1'/%3E%3Crect x='0' y='4' width='16' height='1' fill='%23000000' fill-opacity='0.18'/%3E%3Crect x='0' y='12' width='16' height='1' fill='%23000000' fill-opacity='0.18'/%3E%3C/svg%3E");
+  --theme-pattern-size: 16px 16px;
+  --theme-card-hover-shadow: 6px 6px 0px #000000;
+  --theme-card-hover-border: #facc15;
+  --theme-surface-bg: #182230;
+}
+
+/* ==========================================================================
+   Tema Yardımcı Sınıfları
+   ========================================================================== */
+
+.theme-title {
+  font-family: var(--font-display);
+}
+
+.theme-header {
+  background-color: var(--bg-header);
+  background-image: var(--theme-pattern);
+  background-size: var(--theme-pattern-size);
+  border-color: var(--border-card);
+  color: var(--text-main);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.theme-surface {
+  background-color: var(--theme-surface-bg);
+  background-image: var(--theme-pattern);
+  background-size: var(--theme-pattern-size);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-ui);
+  box-shadow: var(--shadow-ui);
+  color: var(--text-main);
+  transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.theme-card {
+  position: relative;
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-ui);
+  box-shadow: var(--shadow-ui);
+  color: var(--text-main);
+  overflow: hidden;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.theme-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: var(--theme-pattern);
+  background-size: var(--theme-pattern-size);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.theme-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.theme-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--theme-card-hover-border);
+  box-shadow: var(--theme-card-hover-shadow);
+}
+
+.theme-card:active {
+  transform: translateY(0) scale(0.99);
+}
+
+/* ==========================================================================
+   Özel Tema Davranışları
+   ========================================================================== */
+
+/* Anime: kalın kontur ve keskin pop-art offset gölge */
+[data-theme='anime'] .theme-card,
+[data-theme='anime'] .theme-surface {
+  border: 2px solid #f472b6;
+  box-shadow: 4px 4px 0px rgba(236, 72, 153, 0.45);
+}
+
+[data-theme='anime'] .theme-header {
+  border-bottom: 2px solid #f472b6;
+  border-top: 2px solid #f472b6;
+}
+
+[data-theme='anime'] .theme-card:hover {
+  border-color: #38bdf8;
+  box-shadow: 6px 6px 0px rgba(236, 72, 153, 0.65);
+  transform: translate(-2px, -2px);
+}
+
+/* Space: neon camgöbeği / mor parıltı */
+[data-theme='space'] .theme-card,
+[data-theme='space'] .theme-surface,
+[data-theme='space'] .theme-header {
+  box-shadow: 0 0 20px rgba(34, 211, 238, 0.14);
+}
+
+[data-theme='space'] .theme-card:hover {
+  box-shadow: 0 0 24px rgba(34, 211, 238, 0.28), 0 0 12px rgba(192, 132, 252, 0.2);
+}
+
+/* Pixel: 2px köşe (.rounded-full hariç), sert 4px piksel gölge, CRT scanline */
+[data-theme='pixel'] .theme-card,
+[data-theme='pixel'] .theme-surface,
+[data-theme='pixel'] .theme-header,
+[data-theme='pixel'] button:not(.rounded-full),
+[data-theme='pixel'] input:not(.rounded-full),
+[data-theme='pixel'] select:not(.rounded-full),
+[data-theme='pixel'] [class*='rounded-']:not(.rounded-full) {
+  border-radius: 2px !important;
+}
+
+[data-theme='pixel'] .theme-card,
+[data-theme='pixel'] .theme-surface {
+  border-width: 2px;
+  border-style: solid;
+  border-color: var(--border-card);
+  box-shadow: 4px 4px 0px #000000;
+}
+
+[data-theme='pixel'] .theme-header {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-width: 2px;
+  box-shadow: 0 4px 0 #000000;
+}
+
+[data-theme='pixel'] .theme-card:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 6px 6px 0px #000000;
+}
+
+[data-theme='pixel'] .theme-card:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0px #000000;
+}
+
+[data-theme='pixel'] body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.14) 3px,
+    rgba(0, 0, 0, 0.14) 4px
+  );
+}
