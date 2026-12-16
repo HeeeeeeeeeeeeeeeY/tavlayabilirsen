@@ -5,6 +5,7 @@ import {
   Grid3X3,
   Home,
   LayoutGrid,
+  MessageCircle,
   Palette,
   SlidersHorizontal,
   Smartphone,
@@ -17,6 +18,7 @@ import { GameId } from './types';
 import { useMultiplayer } from './net/multiplayer';
 import { WifiLobbyModal } from './components/WifiLobbyModal';
 import { ThemePickerModal } from './components/ThemePickerModal';
+import { ChatPanel } from './components/ChatPanel';
 import { useTheme } from './theme/ThemeContext';
 import { THEMES } from './theme/themes';
 import { ThemeBackdrop } from './theme/ThemeBackdrop';
@@ -107,6 +109,7 @@ export default function App() {
   const [activeGame, setActiveGame] = useState<GameId | null>(null);
   const [wifiModalOpen, setWifiModalOpen] = useState(false);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -224,8 +227,8 @@ export default function App() {
               ))}
             </nav>
 
-            {/* Header Actions: Theme + WiFi */}
-            <div className="flex items-center gap-2 shrink-0">
+            {/* Header Actions: Theme + Chat + WiFi */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setThemeModalOpen(true)}
@@ -249,6 +252,26 @@ export default function App() {
                 </span>
                 <span className="hidden sm:inline text-white/65 font-medium">Tema:</span>
                 <span className="max-w-[74px] sm:max-w-none truncate">{theme.shortName}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setChatOpen((v) => !v)}
+                aria-label="Sohbet"
+                aria-expanded={chatOpen}
+                title="Sohbet"
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer shrink-0 ${
+                  isConnected
+                    ? 'bg-emerald-500/20 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-400/50 shadow-sm shadow-emerald-500/20'
+                    : chatOpen
+                    ? 'bg-white/20 text-white border border-white/30'
+                    : 'bg-white/10 hover:bg-white/15 text-white border border-white/15'
+                }`}
+              >
+                <MessageCircle
+                  className={`w-4 h-4 shrink-0 ${isConnected ? 'text-emerald-400' : ''}`}
+                />
+                <span className="hidden sm:inline">Sohbet</span>
               </button>
 
               <button
@@ -534,6 +557,14 @@ export default function App() {
         <ThemePickerModal
           open={themeModalOpen}
           onClose={() => setThemeModalOpen(false)}
+        />
+
+        {/* Chat Panel */}
+        <ChatPanel
+          mp={mp}
+          open={chatOpen}
+          onOpenChange={setChatOpen}
+          onOpenWifi={() => setWifiModalOpen(true)}
         />
       </div>
     </div>
