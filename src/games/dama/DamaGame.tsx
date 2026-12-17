@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowLeftRight,
   BookOpen,
   Bot,
   Crown,
@@ -36,6 +37,7 @@ import {
   Move,
   movesMatch,
   opponentColor,
+  Piece,
   PlayerColor,
   Pos,
   posEquals,
@@ -57,10 +59,26 @@ interface SyncStatePayload {
   noProgressMoves: number;
   positionCounts: Record<string, number>;
   moveCount: number;
+  hostColor?: PlayerColor;
 }
 
 interface MovePayload {
   move: Move;
+}
+
+interface RestartPayload {
+  hostColor?: PlayerColor;
+}
+
+interface DamaDragState {
+  from: Pos;
+  piece: Piece;
+  startX: number;
+  startY: number;
+  clientX: number;
+  clientY: number;
+  hoverSquare: Pos | null;
+  active: boolean;
 }
 
 const FILES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;
@@ -151,9 +169,13 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
 
   const [mode, setMode] = useState<GameMode>(mp.status === 'connected' ? 'wifi' : 'ai');
   const [difficulty, setDifficulty] = useState<Difficulty>('medium');
+  const [playerColor, setPlayerColor] = useState<PlayerColor>('white');
+  const [hostColor, setHostColor] = useState<PlayerColor>('white');
+  const [autoFlipLocal, setAutoFlipLocal] = useState<boolean>(false);
   const [board, setBoard] = useState<Board>(() => createInitialBoard());
   const [turn, setTurn] = useState<PlayerColor>('white');
   const [lastMove, setLastMove] = useState<Move | null>(null);
+  const [lastGlideFrom, setLastGlideFrom] = useState<Pos | null>(null);
   const [moveCount, setMoveCount] = useState(0);
   const [noProgressMoves, setNoProgressMoves] = useState(0);
   const [positionCounts, setPositionCounts] = useState<Record<string, number>>(() => ({
@@ -166,6 +188,7 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   const [chainBoard, setChainBoard] = useState<Board | null>(null);
   const [chainStepsTaken, setChainStepsTaken] = useState<CaptureStep[]>([]);
   const [hoveredTargetKey, setHoveredTargetKey] = useState<string | null>(null);
+  const [dragState, setDragState] = useState<DamaDragState | null>(null);
 
   // UI state
   const [flipped, setFlipped] = useState<boolean>(false);
@@ -174,10 +197,15 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   const [aiThinking, setAiThinking] = useState<boolean>(false);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const prevMpStatusRef = useRef(mp.status);
+  const hasSyncedConnectRef = useRef<boolean>(false);
+  const boardGridRef = useRef<HTMLDivElement | null>(null);
+  const suppressClickRef = useRef<boolean>(false);
+  const dragStateRef = useRef<DamaDragState | null>(null);
+  dragStateRef.current = dragState;
+  const lastMoveWasDraggedRef = useRef<boolean>(false);
 
-  const myWifiColor: PlayerColor = mp.isHost ? 'white' : 'black';
-  const isBoardFlipped = mode === 'wifi' ? !mp.isHost : flipped;
+  const myWifiColor: PlayerColor = mp.isHost ? hostColor : opponentColor(hostColor);
+  const isBoardFlipped = mode === 'wifi' ? myWifiColor === 'black' : flipped;
 
   // Derived board displayed to user (shows mid-chain immediate removals!)
   const displayBoard = chainBoard ?? board;
@@ -197,10 +225,10 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   // Can local user interact right now?
   const canInteract = useMemo(() => {
     if (gameStatus.winner !== null) return false;
-    if (mode === 'ai') return turn === 'white' && !aiThinking;
+    if (mode === 'ai') return turn === playerColor && !aiThinking;
     if (mode === 'wifi') return mp.status === 'connected' && turn === myWifiColor;
     return true;
-  }, [gameStatus.winner, mode, turn, aiThinking, mp.status, myWifiColor]);
+  }, [gameStatus.winner, mode, turn, playerColor, aiThinking, mp.status, myWifiColor]);
 
   // Pieces that have at least one legal move
   const movableOriginKeys = useMemo(() => {
@@ -283,7 +311,7 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   }, []);
 
   const commitMove = useCallback(
-    (move: Move, fromRemote = false) => {
+    (move: Move, fromRemote = false, wasDragged = false, glideFromOverride: Pos | null = null) => {
       const movingPiece = board[move.from.row][move.from.col];
       const nextBoard = applyMove(board, move);
       const nextTurn = opponentColor(turn);
@@ -305,10 +333,12 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
         ? { [nextHash]: 1 }
         : { ...positionCounts, [nextHash]: (positionCounts[nextHash] ?? 0) + 1 };
 
+      lastMoveWasDraggedRef.current = wasDragged;
       setHistory((prev) => [...prev, snapshot]);
       setBoard(nextBoard);
       setTurn(nextTurn);
       setLastMove(move);
+      setLastGlideFrom(glideFromOverride);
       setMoveCount((c) => c + 1);
       setNoProgressMoves(nextNoProgress);
       setPositionCounts(nextCounts);
@@ -362,45 +392,58 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     (broadcast = true) => {
       const fresh = createInitialBoard();
       const freshHash = boardHash(fresh, 'white');
+      lastMoveWasDraggedRef.current = false;
       setBoard(fresh);
       setTurn('white');
       setLastMove(null);
+      setLastGlideFrom(null);
       setMoveCount(0);
       setNoProgressMoves(0);
       setPositionCounts({ [freshHash]: 1 });
       setHistory([]);
       setAiThinking(false);
+      setDragState(null);
       clearSelection();
 
+      if (mode === 'local' && autoFlipLocal) {
+        setFlipped(false);
+      }
+
       if (broadcast && mode === 'wifi' && mp.status === 'connected') {
+        const nextHostColor = opponentColor(hostColor);
+        setHostColor(nextHostColor);
         mp.send({
           type: 'restart',
           gameId: 'dama',
-          payload: {},
+          payload: { hostColor: nextHostColor } satisfies RestartPayload,
           sender: mp.myName,
           ts: Date.now(),
         });
       }
     },
-    [clearSelection, mode, mp],
+    [clearSelection, mode, mp, hostColor, autoFlipLocal],
   );
 
   const handleUndo = useCallback(() => {
     if (mode === 'wifi' || aiThinking || history.length === 0) return;
-    const stepsToPop = mode === 'ai' && turn === 'white' && history.length >= 2 ? 2 : 1;
+    if (mode === 'ai' && playerColor === 'black' && history.length < 2) return;
+    const stepsToPop = mode === 'ai' && turn === playerColor && history.length >= 2 ? 2 : 1;
     const targetIdx = history.length - stepsToPop;
     if (targetIdx < 0) return;
 
     const snap = history[targetIdx];
+    lastMoveWasDraggedRef.current = false;
     setBoard(snap.board);
     setTurn(snap.turn);
     setLastMove(snap.lastMove);
+    setLastGlideFrom(null);
     setNoProgressMoves(snap.noProgressMoves);
     setPositionCounts(snap.positionCounts);
     setMoveCount(snap.moveCount);
     setHistory((prev) => prev.slice(0, targetIdx));
+    setDragState(null);
     clearSelection();
-  }, [mode, aiThinking, history, turn, clearSelection]);
+  }, [mode, aiThinking, history, playerColor, turn, clearSelection]);
 
   // Keep latest state in a ref for WiFi subscription
   const latestRef = useRef({
@@ -411,6 +454,7 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     noProgressMoves,
     positionCounts,
     moveCount,
+    hostColor,
     commitMove,
     resetGame,
     clearSelection,
@@ -425,6 +469,7 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
       noProgressMoves,
       positionCounts,
       moveCount,
+      hostColor,
       commitMove,
       resetGame,
       clearSelection,
@@ -437,36 +482,40 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     noProgressMoves,
     positionCounts,
     moveCount,
+    hostColor,
     commitMove,
     resetGame,
     clearSelection,
   ]);
 
-  // Auto-switch to WiFi mode and sync state on connection
+  // Auto-switch to WiFi mode and sync state on connection (including when opening already connected)
   useEffect(() => {
-    const prev = prevMpStatusRef.current;
-    prevMpStatusRef.current = mp.status;
-
-    if (mp.status === 'connected' && prev !== 'connected') {
-      setMode('wifi');
-      if (mp.isHost) {
-        const cur = latestRef.current;
-        const payload: SyncStatePayload = {
-          board: cur.board,
-          turn: cur.turn,
-          lastMove: cur.lastMove,
-          noProgressMoves: cur.noProgressMoves,
-          positionCounts: cur.positionCounts,
-          moveCount: cur.moveCount,
-        };
-        mp.send({
-          type: 'state',
-          gameId: 'dama',
-          payload,
-          sender: mp.myName,
-          ts: Date.now(),
-        });
+    if (mp.status === 'connected') {
+      if (!hasSyncedConnectRef.current) {
+        hasSyncedConnectRef.current = true;
+        setMode('wifi');
+        if (mp.isHost) {
+          const cur = latestRef.current;
+          const payload: SyncStatePayload = {
+            board: cur.board,
+            turn: cur.turn,
+            lastMove: cur.lastMove,
+            noProgressMoves: cur.noProgressMoves,
+            positionCounts: cur.positionCounts,
+            moveCount: cur.moveCount,
+            hostColor: cur.hostColor,
+          };
+          mp.send({
+            type: 'state',
+            gameId: 'dama',
+            payload,
+            sender: mp.myName,
+            ts: Date.now(),
+          });
+        }
       }
+    } else {
+      hasSyncedConnectRef.current = false;
     }
   }, [mp]);
 
@@ -476,6 +525,12 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
       if (msg.gameId !== 'dama') return;
 
       if (msg.type === 'restart') {
+        const payload = msg.payload as RestartPayload | null;
+        const nextHostColor: PlayerColor =
+          payload?.hostColor === 'white' || payload?.hostColor === 'black'
+            ? payload.hostColor
+            : opponentColor(latestRef.current.hostColor);
+        setHostColor(nextHostColor);
         latestRef.current.resetGame(false);
         return;
       }
@@ -483,13 +538,19 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
       if (msg.type === 'state') {
         const payload = msg.payload as SyncStatePayload | null;
         if (!payload || !Array.isArray(payload.board)) return;
+        lastMoveWasDraggedRef.current = false;
+        if (payload.hostColor === 'white' || payload.hostColor === 'black') {
+          setHostColor(payload.hostColor);
+        }
         setBoard(cloneBoard(payload.board));
         setTurn(payload.turn);
         setLastMove(payload.lastMove ?? null);
+        setLastGlideFrom(null);
         setNoProgressMoves(payload.noProgressMoves ?? 0);
         setPositionCounts(payload.positionCounts ?? {});
         setMoveCount(payload.moveCount ?? 0);
         setHistory([]);
+        setDragState(null);
         latestRef.current.clearSelection();
         return;
       }
@@ -501,7 +562,7 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
           movesMatch(m, payload.move),
         );
         if (matched) {
-          latestRef.current.commitMove(matched, true);
+          latestRef.current.commitMove(matched, true, false);
         }
       }
     });
@@ -509,43 +570,64 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     return unsubscribe;
   }, [mp]);
 
+  // Auto-flip board in 2-player local mode when enabled
+  useEffect(() => {
+    if (mode === 'local' && autoFlipLocal) {
+      setFlipped(turn === 'black');
+    }
+  }, [mode, autoFlipLocal, turn]);
+
   // AI Turn Effect
   useEffect(() => {
     if (mode !== 'ai') return;
-    if (turn !== 'black') return;
+    const aiColor = opponentColor(playerColor);
+    if (turn !== aiColor) return;
     if (gameStatus.winner !== null) return;
 
     setAiThinking(true);
     const timer = window.setTimeout(() => {
-      const move = chooseBestMove(board, 'black', difficulty, positionCounts);
+      const move = chooseBestMove(board, aiColor, difficulty, positionCounts);
       setAiThinking(false);
       if (move) {
-        commitMove(move, false);
+        commitMove(move, false, false);
       }
     }, 280);
 
     return () => {
       window.clearTimeout(timer);
+      setAiThinking(false);
     };
-  }, [mode, turn, gameStatus.winner, board, difficulty, positionCounts, commitMove]);
+  }, [mode, playerColor, turn, gameStatus.winner, board, difficulty, positionCounts, commitMove]);
 
   const handleModeChange = (nextMode: GameMode) => {
     if (nextMode === mode) return;
     setMode(nextMode);
+    if (nextMode === 'ai') {
+      setFlipped(playerColor === 'black');
+    } else if (nextMode === 'local') {
+      setFlipped(false);
+    }
     if (nextMode === 'wifi' && mp.status !== 'connected') {
       clearSelection();
+      setDragState(null);
       return;
     }
     resetGame(false);
   };
 
-  const handleSquareClick = (row: number, col: number) => {
-    if (!canInteract) return;
-    const clicked: Pos = { row, col };
-    const key = posKey(clicked);
+  const handlePlayerColorChange = (color: PlayerColor) => {
+    if (color === playerColor && history.length === 0) {
+      setFlipped(color === 'black');
+      return;
+    }
+    setPlayerColor(color);
+    setFlipped(color === 'black');
+    resetGame(false);
+  };
 
-    // 1. If a piece is selected, check if clicked square is a valid immediate step
-    if (selectedPos) {
+  const tryExecuteTargetSquare = useCallback(
+    (target: Pos, wasDragged: boolean): boolean => {
+      const key = posKey(target);
       const nextMoves = nextStepTargetMap.get(key);
       if (nextMoves && nextMoves.length > 0) {
         const firstMove = nextMoves[0];
@@ -553,8 +635,12 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
 
         // Simple move or final step of a capture chain
         if (firstMove.steps.length === 0 || stepIdx + 1 >= firstMove.steps.length) {
-          commitMove(firstMove);
-          return;
+          const stepOrigin =
+            chainStepsTaken.length > 0
+              ? chainStepsTaken[chainStepsTaken.length - 1].to
+              : null;
+          commitMove(firstMove, false, wasDragged, stepOrigin);
+          return true;
         }
 
         // Advance one step along the capture chain and remove captured piece immediately
@@ -562,19 +648,182 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
         const currentBoard = chainBoard ?? board;
         const nextPreview = applyCaptureStepPreview(currentBoard, step);
 
+        lastMoveWasDraggedRef.current = wasDragged;
         setChainBoard(nextPreview);
         setChainStepsTaken((prev) => [...prev, step]);
         setHoveredTargetKey(null);
         playTone(audioCtxRef, soundEnabled, 'capture');
-        return;
+        return true;
       }
 
-      // 2. Check if clicked square is an unambiguous full-path final target
+      // Check if square is an unambiguous full-path final target
       const fullMove = fullPathTargetMap.get(key);
       if (fullMove) {
-        commitMove(fullMove);
-        return;
+        const stepOrigin =
+          chainStepsTaken.length > 0
+            ? chainStepsTaken[chainStepsTaken.length - 1].to
+            : null;
+        commitMove(fullMove, false, wasDragged, stepOrigin);
+        return true;
       }
+
+      return false;
+    },
+    [
+      nextStepTargetMap,
+      chainStepsTaken,
+      chainBoard,
+      board,
+      fullPathTargetMap,
+      commitMove,
+      soundEnabled,
+    ],
+  );
+
+  const getBoardSquareFromClientPos = useCallback(
+    (clientX: number, clientY: number): Pos | null => {
+      const gridEl = boardGridRef.current;
+      if (!gridEl) return null;
+      const rect = gridEl.getBoundingClientRect();
+      if (
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom ||
+        rect.width <= 0 ||
+        rect.height <= 0
+      ) {
+        return null;
+      }
+      const cIdx = Math.min(7, Math.max(0, Math.floor(((clientX - rect.left) / rect.width) * 8)));
+      const rIdx = Math.min(7, Math.max(0, Math.floor(((clientY - rect.top) / rect.height) * 8)));
+      return {
+        row: isBoardFlipped ? BOARD_SIZE - 1 - rIdx : rIdx,
+        col: isBoardFlipped ? BOARD_SIZE - 1 - cIdx : cIdx,
+      };
+    },
+    [isBoardFlipped],
+  );
+
+  // Global pointer tracking for smooth desktop mouse + mobile touch drag-and-drop
+  const isTrackingPointer = dragState !== null;
+  useEffect(() => {
+    if (!isTrackingPointer) return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const current = dragStateRef.current;
+      if (!current) return;
+      const dx = e.clientX - current.startX;
+      const dy = e.clientY - current.startY;
+      const movedEnough = current.active || dx * dx + dy * dy >= 36;
+      if (!movedEnough) return;
+
+      const hoverSquare = getBoardSquareFromClientPos(e.clientX, e.clientY);
+      if (!current.active && chainStepsTaken.length === 0) {
+        setSelectedPos(current.from);
+        setChainBoard(null);
+        setChainStepsTaken([]);
+        setHoveredTargetKey(null);
+      }
+      if (hoverSquare) {
+        const hoverKey = posKey(hoverSquare);
+        if (nextStepTargetMap.has(hoverKey) || fullPathTargetMap.has(hoverKey)) {
+          setHoveredTargetKey(hoverKey);
+        } else {
+          setHoveredTargetKey(null);
+        }
+      } else {
+        setHoveredTargetKey(null);
+      }
+      setDragState({
+        ...current,
+        active: true,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        hoverSquare,
+      });
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      const current = dragStateRef.current;
+      if (current?.active) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 60);
+
+        const dropSquare = getBoardSquareFromClientPos(e.clientX, e.clientY);
+        if (dropSquare && !posEquals(dropSquare, current.from)) {
+          const applied = tryExecuteTargetSquare(dropSquare, true);
+          if (!applied && chainStepsTaken.length === 0) {
+            clearSelection();
+          }
+        } else if (chainStepsTaken.length === 0) {
+          setHoveredTargetKey(null);
+        }
+      }
+      setDragState(null);
+    };
+
+    const handlePointerCancel = () => {
+      setDragState(null);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
+    };
+  }, [
+    isTrackingPointer,
+    getBoardSquareFromClientPos,
+    tryExecuteTargetSquare,
+    chainStepsTaken.length,
+    nextStepTargetMap,
+    fullPathTargetMap,
+    clearSelection,
+  ]);
+
+  const handleSquarePointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    row: number,
+    col: number,
+  ) => {
+    if (e.button !== 0 || !canInteract) return;
+    const pos: Pos = { row, col };
+    const piece = displayBoard[row][col];
+    if (!piece || piece.color !== turn) return;
+
+    if (chainStepsTaken.length > 0) {
+      if (!activePiecePos || !posEquals(activePiecePos, pos)) return;
+    } else if (!movableOriginKeys.has(posKey(pos))) {
+      return;
+    }
+
+    setDragState({
+      from: pos,
+      piece,
+      startX: e.clientX,
+      startY: e.clientY,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      hoverSquare: pos,
+      active: false,
+    });
+  };
+
+  const handleSquareClick = (row: number, col: number) => {
+    if (suppressClickRef.current) return;
+    if (!canInteract) return;
+    const clicked: Pos = { row, col };
+    const key = posKey(clicked);
+
+    // 1. If a piece is selected, check if clicked square is a valid immediate step or full path
+    if (selectedPos && tryExecuteTargetSquare(clicked, false)) {
+      return;
     }
 
     // While mid-chain, keep selection locked until chain completes or user cancels
@@ -582,13 +831,13 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
       return;
     }
 
-    // 3. Clicking the already selected piece deselects it
+    // 2. Clicking the already selected piece deselects it
     if (selectedPos && posEquals(selectedPos, clicked)) {
       clearSelection();
       return;
     }
 
-    // 4. Selecting one of the current player's movable pieces
+    // 3. Selecting one of the current player's movable pieces
     const piece = board[row][col];
     if (piece && piece.color === turn && movableOriginKeys.has(key)) {
       setSelectedPos(clicked);
@@ -647,15 +896,16 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   const bottomColor: PlayerColor = isBoardFlipped ? 'black' : 'white';
 
   const getPlayerLabel = (color: PlayerColor): string => {
+    const colorLabel = color === 'white' ? 'Beyaz' : 'Siyah';
     if (mode === 'ai') {
-      return color === 'white'
-        ? 'Sen (Beyaz)'
-        : `Yapay Zeka (${difficulty === 'easy' ? 'Kolay' : difficulty === 'medium' ? 'Orta' : 'Zor'})`;
+      return color === playerColor
+        ? `Sen (${colorLabel})`
+        : `Yapay Zeka (${colorLabel} • ${difficulty === 'easy' ? 'Kolay' : difficulty === 'medium' ? 'Orta' : 'Zor'})`;
     }
     if (mode === 'wifi') {
       const isMe = color === myWifiColor;
       const name = isMe ? mp.myName || 'Sen' : mp.peerName || 'Rakip';
-      return `${name} (${color === 'white' ? 'Beyaz' : 'Siyah'})`;
+      return `${name} (${colorLabel})`;
     }
     return color === 'white' ? 'Beyaz Oyuncu' : 'Siyah Oyuncu';
   };
@@ -725,7 +975,7 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
               </span>
               {isActive && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/30 shrink-0">
-                  {mode === 'ai' && color === 'black' && aiThinking ? 'Düşünüyor...' : 'Sıra'}
+                  {mode === 'ai' && color !== playerColor && aiThinking ? 'Düşünüyor...' : 'Sıra'}
                 </span>
               )}
             </div>
@@ -754,13 +1004,13 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     if (!gameStatus.winner) return '';
     if (gameStatus.winner === 'draw') return 'Oyun Berabere!';
     if (mode === 'ai') {
-      return gameStatus.winner === 'white' ? 'Tebrikler, Kazandın!' : 'Yapay Zeka Kazandı!';
+      return gameStatus.winner === playerColor ? 'Tebrikler, Kazandın!' : 'Yapay Zeka Kazandı!';
     }
     if (mode === 'wifi') {
       return gameStatus.winner === myWifiColor ? 'Tebrikler, Kazandın!' : 'Rakip Kazandı!';
     }
     return gameStatus.winner === 'white' ? 'Beyaz Kazandı!' : 'Siyah Kazandı!';
-  }, [gameStatus.winner, mode, myWifiColor]);
+  }, [gameStatus.winner, mode, playerColor, myWifiColor]);
 
   const winnerSubtitle = useMemo(() => {
     switch (gameStatus.reason) {
@@ -869,11 +1119,27 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
             <button
               type="button"
               onClick={handleUndo}
-              disabled={history.length === 0 || aiThinking}
+              disabled={
+                history.length === 0 ||
+                aiThinking ||
+                (mode === 'ai' && playerColor === 'black' && history.length < 2)
+              }
               title="Hamleyi Geri Al"
               className={`p-2 ${controlRadius} bg-slate-900/70 hover:bg-slate-800 disabled:opacity-40 border border-white/10 transition cursor-pointer disabled:cursor-not-allowed`}
             >
               <Undo2 className="w-4 h-4" />
+            </button>
+          )}
+
+          {mode === 'wifi' && mp.status === 'connected' && (
+            <button
+              type="button"
+              onClick={() => resetGame(true)}
+              title="Tarafları Değiş (Yeni Oyun)"
+              className={`inline-flex items-center gap-1 px-2.5 py-2 ${controlRadius} bg-slate-900/70 hover:bg-slate-800 border border-white/10 text-xs font-medium transition cursor-pointer`}
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Tarafları Değiş</span>
             </button>
           )}
 
@@ -919,30 +1185,57 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
 
       {/* Main Play Area */}
       <main className="flex-1 w-full max-w-2xl mx-auto px-3 pb-4 flex flex-col justify-center gap-2.5">
-        {/* Sub-bar: Difficulty or WiFi prompt or Mandatory Capture / Chain notice */}
+        {/* Sub-bar: Difficulty/Color or WiFi prompt or Local Auto-Flip & Mandatory Capture / Chain notice */}
         <div className="flex flex-wrap items-center justify-between gap-2 min-h-8">
           {mode === 'ai' ? (
-            <div className={`flex items-center gap-1 bg-slate-950/55 p-1 ${controlRadius} border border-white/10`}>
-              {(['easy', 'medium', 'hard'] as Difficulty[]).map((lvl) => (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className={`flex items-center gap-1 bg-slate-950/55 p-1 ${controlRadius} border border-white/10`}>
+                {(['easy', 'medium', 'hard'] as Difficulty[]).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setDifficulty(lvl)}
+                    className={`px-2.5 py-1 ${smRadius} text-xs font-medium transition cursor-pointer ${
+                      difficulty === lvl
+                        ? 'bg-amber-500 text-slate-950 font-semibold'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {lvl === 'easy' ? 'Kolay' : lvl === 'medium' ? 'Orta' : 'Zor'}
+                  </button>
+                ))}
+              </div>
+              <div className={`flex items-center gap-1 bg-slate-950/55 p-1 ${controlRadius} border border-white/10`}>
                 <button
-                  key={lvl}
                   type="button"
-                  onClick={() => setDifficulty(lvl)}
+                  onClick={() => handlePlayerColorChange('white')}
                   className={`px-2.5 py-1 ${smRadius} text-xs font-medium transition cursor-pointer ${
-                    difficulty === lvl
-                      ? 'bg-amber-500 text-slate-950 font-semibold'
+                    playerColor === 'white'
+                      ? 'bg-amber-100 text-slate-950 font-semibold'
                       : 'text-slate-300 hover:text-white'
                   }`}
                 >
-                  {lvl === 'easy' ? 'Kolay' : lvl === 'medium' ? 'Orta' : 'Zor'}
+                  Beyaz
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => handlePlayerColorChange('black')}
+                  className={`px-2.5 py-1 ${smRadius} text-xs font-medium transition cursor-pointer ${
+                    playerColor === 'black'
+                      ? 'bg-slate-700 text-white font-semibold'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Siyah
+                </button>
+              </div>
             </div>
           ) : mode === 'wifi' ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {mp.status === 'connected' ? (
                 <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
-                  Oda: <strong>{mp.roomCode}</strong> • {mp.isHost ? 'Host (Beyaz)' : 'Misafir (Siyah)'}
+                  Oda: <strong>{mp.roomCode}</strong> •{' '}
+                  {mp.isHost ? 'Host' : 'Misafir'} ({myWifiColor === 'white' ? 'Beyaz' : 'Siyah'})
                 </span>
               ) : (
                 <button
@@ -956,8 +1249,29 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
               )}
             </div>
           ) : (
-            <div className="text-xs text-slate-300/80 px-1">
-              Hamle #{moveCount + 1} • {turn === 'white' ? 'Beyaz' : 'Siyah'} oynuyor
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="text-xs text-slate-300/80 px-1">
+                Hamle #{moveCount + 1} • {turn === 'white' ? 'Beyaz' : 'Siyah'} oynuyor
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !autoFlipLocal;
+                  setAutoFlipLocal(next);
+                  if (next) {
+                    setFlipped(turn === 'black');
+                  }
+                }}
+                title="Her hamleden sonra tahtayı sıradaki oyuncuya çevir"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 ${smRadius} text-xs font-medium border transition cursor-pointer ${
+                  autoFlipLocal
+                    ? 'bg-emerald-600/30 border-emerald-400/60 text-emerald-200'
+                    : 'bg-slate-950/55 border-white/10 text-slate-300 hover:text-white'
+                }`}
+              >
+                <FlipVertical2 className="w-3.5 h-3.5" />
+                <span>Oto Çevir</span>
+              </button>
             </div>
           )}
 
@@ -1009,7 +1323,10 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
             style={{ borderColor: theme.board.frameBorder }}
           >
             {/* Grid */}
-            <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
+            <div
+              ref={boardGridRef}
+              className="grid grid-cols-8 grid-rows-8 w-full h-full touch-none select-none"
+            >
               {Array.from({ length: BOARD_SIZE }).map((_, displayRow) =>
                 Array.from({ length: BOARD_SIZE }).map((__, displayCol) => {
                   const row = isBoardFlipped ? BOARD_SIZE - 1 - displayRow : displayRow;
@@ -1026,6 +1343,20 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                     canInteract &&
                     chainStepsTaken.length === 0 &&
                     movableOriginKeys.has(key);
+                  const canDragPiece =
+                    canInteract &&
+                    piece !== null &&
+                    piece.color === turn &&
+                    (chainStepsTaken.length > 0
+                      ? activePiecePos !== null && posEquals(activePiecePos, pos)
+                      : movableOriginKeys.has(key));
+                  const isDragSource =
+                    dragState?.active && posEquals(dragState.from, pos);
+                  const isDragHover =
+                    dragState?.active &&
+                    dragState.hoverSquare !== null &&
+                    posEquals(dragState.hoverSquare, pos) &&
+                    !posEquals(dragState.from, pos);
                   const isNextTarget = nextStepTargetMap.has(key);
                   const isFullPathTarget = fullPathTargetMap.has(key);
                   const isLastMoveSq =
@@ -1035,10 +1366,50 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                   const showRankLabel = displayCol === 0;
                   const showFileLabel = displayRow === BOARD_SIZE - 1;
 
+                  // Compute glide animation for moving piece (chain step or committed lastMove)
+                  let glideKey = 'piece';
+                  let glideStyle: React.CSSProperties | undefined;
+                  let shouldGlide = false;
+                  if (piece && !lastMoveWasDraggedRef.current) {
+                    const lastChainStep =
+                      chainStepsTaken.length > 0
+                        ? chainStepsTaken[chainStepsTaken.length - 1]
+                        : null;
+                    if (lastChainStep && posEquals(lastChainStep.to, pos)) {
+                      const dFromRow = isBoardFlipped ? 7 - lastChainStep.from.row : lastChainStep.from.row;
+                      const dFromCol = isBoardFlipped ? 7 - lastChainStep.from.col : lastChainStep.from.col;
+                      const dToRow = isBoardFlipped ? 7 - lastChainStep.to.row : lastChainStep.to.row;
+                      const dToCol = isBoardFlipped ? 7 - lastChainStep.to.col : lastChainStep.to.col;
+                      glideKey = `glide-step-${moveCount}-${chainStepsTaken.length}-${pos.row}-${pos.col}`;
+                      glideStyle = {
+                        '--glide-x': `${(dFromCol - dToCol) * 100}%`,
+                        '--glide-y': `${(dFromRow - dToRow) * 100}%`,
+                      } as React.CSSProperties;
+                      shouldGlide = true;
+                    } else if (
+                      chainStepsTaken.length === 0 &&
+                      lastMove !== null &&
+                      posEquals(lastMove.to, pos)
+                    ) {
+                      const fromPos = lastGlideFrom ?? lastMove.from;
+                      const dFromRow = isBoardFlipped ? 7 - fromPos.row : fromPos.row;
+                      const dFromCol = isBoardFlipped ? 7 - fromPos.col : fromPos.col;
+                      const dToRow = isBoardFlipped ? 7 - lastMove.to.row : lastMove.to.row;
+                      const dToCol = isBoardFlipped ? 7 - lastMove.to.col : lastMove.to.col;
+                      glideKey = `glide-${moveCount}-${pos.row}-${pos.col}`;
+                      glideStyle = {
+                        '--glide-x': `${(dFromCol - dToCol) * 100}%`,
+                        '--glide-y': `${(dFromRow - dToRow) * 100}%`,
+                      } as React.CSSProperties;
+                      shouldGlide = true;
+                    }
+                  }
+
                   return (
                     <button
                       key={key}
                       type="button"
+                      onPointerDown={(e) => handleSquarePointerDown(e, row, col)}
                       onClick={() => handleSquareClick(row, col)}
                       onMouseEnter={() => {
                         if (isNextTarget || isFullPathTarget) {
@@ -1051,8 +1422,10 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                         }
                       }}
                       aria-label={`Kare ${formatSquare(pos)}`}
-                      className={`relative flex items-center justify-center w-full h-full transition-colors focus:outline-none ${
-                        isNextTarget || isFullPathTarget || isMovableOrigin
+                      className={`relative flex items-center justify-center w-full h-full transition-colors focus:outline-none touch-none ${
+                        canDragPiece
+                          ? 'cursor-grab active:cursor-grabbing'
+                          : isNextTarget || isFullPathTarget || isMovableOrigin
                           ? 'cursor-pointer'
                           : 'cursor-default'
                       }`}
@@ -1068,6 +1441,17 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                         <span
                           className="absolute inset-0 pointer-events-none"
                           style={{ backgroundColor: theme.board.highlight, opacity: 0.24 }}
+                        />
+                      )}
+
+                      {/* Drag hover highlight */}
+                      {isDragHover && (
+                        <span
+                          className="absolute inset-0 pointer-events-none z-10"
+                          style={{
+                            boxShadow: `inset 0 0 0 3px ${theme.board.highlight}`,
+                            backgroundColor: `${theme.board.accent}33`,
+                          }}
                         />
                       )}
 
@@ -1129,75 +1513,80 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                       {/* Piece */}
                       {piece && (
                         <div
-                          key={`${piece.color}-${piece.isKing ? 'K' : 'M'}`}
-                          className={`relative z-10 w-[78%] h-[78%] ${
-                            isPixel
-                              ? 'rounded-sm border-2'
-                              : isAnime
-                              ? 'rounded-full border-[2.5px]'
-                              : 'rounded-full border-2'
-                          } flex items-center justify-center transition-transform duration-150 ${
-                            lastMove !== null &&
-                            lastMove.captured.length > 0 &&
-                            posEquals(lastMove.to, pos)
-                              ? 'animate-capture-pop'
-                              : 'animate-piece-drop'
-                          } ${
-                            isSelected ? 'scale-110 -translate-y-0.5' : ''
+                          key={glideKey}
+                          className={`relative z-10 w-full h-full flex items-center justify-center pointer-events-none ${
+                            shouldGlide ? 'animate-piece-glide' : ''
                           }`}
-                          style={{
-                            backgroundColor:
-                              piece.color === 'white'
-                                ? theme.board.pieceLightBg
-                                : theme.board.pieceDarkBg,
-                            backgroundImage: isPixel
-                              ? undefined
-                              : 'radial-gradient(circle at 32% 28%, rgba(255,255,255,0.28) 0%, transparent 56%, rgba(0,0,0,0.24) 100%)',
-                            borderColor: isAnime
-                              ? '#090d16'
-                              : piece.color === 'white'
-                              ? theme.board.pieceLightBorder
-                              : theme.board.pieceDarkBorder,
-                            boxShadow: piece.isKing
-                              ? `0 0 12px ${theme.board.highlight}99, ${
-                                  isAnime
-                                    ? '2px 3px 0 #090d16'
-                                    : isPixel
-                                    ? '2px 2px 0 #000000'
-                                    : '0 4px 8px rgba(0,0,0,0.5)'
-                                }`
-                              : isAnime
-                              ? '2px 3px 0 #090d16'
-                              : isPixel
-                              ? '2px 2px 0 #000000'
-                              : piece.color === 'white'
-                              ? '0 4px 8px rgba(0,0,0,0.45), inset 0 2px 3px rgba(255,255,255,0.55)'
-                              : '0 4px 8px rgba(0,0,0,0.6), inset 0 2px 3px rgba(255,255,255,0.18)',
-                          }}
+                          style={glideStyle}
                         >
-                          {/* Inner carved ring */}
                           <div
-                            className={`w-[72%] h-[72%] ${
-                              isPixel ? 'rounded-none border' : isAnime ? 'rounded-full border-2' : 'rounded-full border'
-                            } flex items-center justify-center`}
+                            className={`w-[78%] h-[78%] ${
+                              isPixel
+                                ? 'rounded-sm border-2'
+                                : isAnime
+                                ? 'rounded-full border-[2.5px]'
+                                : 'rounded-full border-2'
+                            } flex items-center justify-center transition-transform duration-150 ${
+                              isDragSource
+                                ? 'opacity-25 scale-90'
+                                : isSelected
+                                ? 'scale-110 -translate-y-0.5'
+                                : ''
+                            }`}
                             style={{
-                              borderColor:
+                              backgroundColor:
                                 piece.color === 'white'
-                                  ? theme.board.pieceLightBorder
-                                  : theme.board.pieceDarkBorder,
-                              opacity: 0.9,
+                                  ? theme.board.pieceLightBg
+                                  : theme.board.pieceDarkBg,
+                              backgroundImage: isPixel
+                                ? undefined
+                                : 'radial-gradient(circle at 32% 28%, rgba(255,255,255,0.28) 0%, transparent 56%, rgba(0,0,0,0.24) 100%)',
+                              borderColor: isAnime
+                                ? '#090d16'
+                                : piece.color === 'white'
+                                ? theme.board.pieceLightBorder
+                                : theme.board.pieceDarkBorder,
+                              boxShadow: piece.isKing
+                                ? `0 0 12px ${theme.board.highlight}99, ${
+                                    isAnime
+                                      ? '2px 3px 0 #090d16'
+                                      : isPixel
+                                      ? '2px 2px 0 #000000'
+                                      : '0 4px 8px rgba(0,0,0,0.5)'
+                                  }`
+                                : isAnime
+                                ? '2px 3px 0 #090d16'
+                                : isPixel
+                                ? '2px 2px 0 #000000'
+                                : piece.color === 'white'
+                                ? '0 4px 8px rgba(0,0,0,0.45), inset 0 2px 3px rgba(255,255,255,0.55)'
+                                : '0 4px 8px rgba(0,0,0,0.6), inset 0 2px 3px rgba(255,255,255,0.18)',
                             }}
                           >
-                            {piece.isKing && (
-                              <Crown
-                                className="w-[62%] h-[62%]"
-                                style={{
-                                  color: theme.board.highlight,
-                                  fill: theme.board.highlight,
-                                  filter: `drop-shadow(0 0 1.5px rgba(15,23,42,0.85)) drop-shadow(0 0 7px ${theme.board.highlight})`,
-                                }}
-                              />
-                            )}
+                            {/* Inner carved ring */}
+                            <div
+                              className={`w-[72%] h-[72%] ${
+                                isPixel ? 'rounded-none border' : isAnime ? 'rounded-full border-2' : 'rounded-full border'
+                              } flex items-center justify-center`}
+                              style={{
+                                borderColor:
+                                  piece.color === 'white'
+                                    ? theme.board.pieceLightBorder
+                                    : theme.board.pieceDarkBorder,
+                                opacity: 0.9,
+                              }}
+                            >
+                              {piece.isKing && (
+                                <Crown
+                                  className="w-[62%] h-[62%]"
+                                  style={{
+                                    color: theme.board.highlight,
+                                    fill: theme.board.highlight,
+                                    filter: `drop-shadow(0 0 1.5px rgba(15,23,42,0.85)) drop-shadow(0 0 7px ${theme.board.highlight})`,
+                                  }}
+                                />
+                              )}
+                            </div>
                           </div>
                         </div>
                       )}
@@ -1272,6 +1661,66 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
               </svg>
             )}
 
+            {/* Floating Dragged Piece (Mouse + Touch) */}
+            {dragState?.active && (
+              <div
+                className="fixed z-50 pointer-events-none -translate-x-1/2 -translate-y-1/2 w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center"
+                style={{
+                  left: dragState.clientX,
+                  top: dragState.clientY,
+                }}
+              >
+                <div
+                  className={`w-[84%] h-[84%] ${
+                    isPixel
+                      ? 'rounded-sm border-2'
+                      : isAnime
+                      ? 'rounded-full border-[2.5px]'
+                      : 'rounded-full border-2'
+                  } flex items-center justify-center`}
+                  style={{
+                    backgroundColor:
+                      dragState.piece.color === 'white'
+                        ? theme.board.pieceLightBg
+                        : theme.board.pieceDarkBg,
+                    backgroundImage: isPixel
+                      ? undefined
+                      : 'radial-gradient(circle at 32% 28%, rgba(255,255,255,0.28) 0%, transparent 56%, rgba(0,0,0,0.24) 100%)',
+                    borderColor: isAnime
+                      ? '#090d16'
+                      : dragState.piece.color === 'white'
+                      ? theme.board.pieceLightBorder
+                      : theme.board.pieceDarkBorder,
+                    boxShadow: '0 10px 18px rgba(0,0,0,0.55)',
+                  }}
+                >
+                  <div
+                    className={`w-[72%] h-[72%] ${
+                      isPixel ? 'rounded-none border' : isAnime ? 'rounded-full border-2' : 'rounded-full border'
+                    } flex items-center justify-center`}
+                    style={{
+                      borderColor:
+                        dragState.piece.color === 'white'
+                          ? theme.board.pieceLightBorder
+                          : theme.board.pieceDarkBorder,
+                      opacity: 0.9,
+                    }}
+                  >
+                    {dragState.piece.isKing && (
+                      <Crown
+                        className="w-[62%] h-[62%]"
+                        style={{
+                          color: theme.board.highlight,
+                          fill: theme.board.highlight,
+                          filter: `drop-shadow(0 0 1.5px rgba(15,23,42,0.85)) drop-shadow(0 0 7px ${theme.board.highlight})`,
+                        }}
+                      />
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Game Over Overlay */}
             {gameStatus.winner !== null && (
               <div className="absolute inset-0 z-30 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 animate-pop">
@@ -1298,7 +1747,7 @@ export const DamaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                     onClick={() => resetGame(true)}
                     className={`w-full py-2.5 ${controlRadius} bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition cursor-pointer`}
                   >
-                    Yeniden Oyna
+                    {mode === 'wifi' ? 'Yeniden Oyna (Taraflar Değişir)' : 'Yeniden Oyna'}
                   </button>
                 </div>
               </div>

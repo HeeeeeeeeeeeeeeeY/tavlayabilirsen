@@ -9,6 +9,7 @@ export interface PlayingCardProps {
   selected?: boolean;
   disabled?: boolean;
   small?: boolean;
+  animate?: boolean;
   className?: string;
   onClick?: () => void;
 }
@@ -657,6 +658,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
   selected = false,
   disabled = false,
   small = false,
+  animate = true,
   className = '',
   onClick,
 }) => {
@@ -669,7 +671,8 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
     ? `w-11 h-16 sm:w-13 sm:h-19 text-xs ${radiusClass}`
     : `w-14 h-20 sm:w-18 sm:h-26 md:w-20 md:h-28 text-sm sm:text-base ${radiusClass}`;
 
-  const baseMotionClass = 'transition-transform duration-200 ease-out animate-card-deal';
+  const dealAnimClass = animate && !className.includes('animate-') ? 'animate-card-deal' : '';
+  const baseMotionClass = `transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${dealAnimClass}`.trim();
 
   const interactiveClass =
     onClick && !disabled

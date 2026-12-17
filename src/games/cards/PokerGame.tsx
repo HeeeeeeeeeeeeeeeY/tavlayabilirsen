@@ -1419,7 +1419,10 @@ export const PokerGame: React.FC<PokerGameProps> = ({
               </button>
             )
           )}
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/40 border border-amber-400/35 text-xs sm:text-sm font-bold text-amber-300">
+          <div
+            key={myPlayer.chips}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/40 border border-amber-400/35 text-xs sm:text-sm font-bold text-amber-300 animate-chip-bounce"
+          >
             <Coins className="w-4 h-4" />
             <span>{myPlayer.chips}₺</span>
           </div>
@@ -1498,7 +1501,9 @@ export const PokerGame: React.FC<PokerGameProps> = ({
                         card={c}
                         faceDown={!showCards}
                         small
-                        className="!w-9 !h-13 sm:!w-11 sm:!h-16"
+                        className={`!w-9 !h-13 sm:!w-11 sm:!h-16 ${
+                          showCards ? 'animate-card-flip' : 'animate-card-deal'
+                        }`}
                       />
                     ))
                   ) : (
@@ -1523,7 +1528,10 @@ export const PokerGame: React.FC<PokerGameProps> = ({
         {/* Center Felt: Pot + 5 Community Cards + Status */}
         <section className="rounded-3xl bg-emerald-950/55 border-2 border-amber-500/25 shadow-inner p-3 sm:p-5 flex flex-col items-center gap-3">
           <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
-            <div className="px-3.5 py-1 rounded-full bg-black/45 border border-amber-400/40 text-xs sm:text-sm font-extrabold text-amber-300 flex items-center gap-1.5">
+            <div
+              key={pot}
+              className="px-3.5 py-1 rounded-full bg-black/45 border border-amber-400/40 text-xs sm:text-sm font-extrabold text-amber-300 flex items-center gap-1.5 animate-chip-bounce"
+            >
               <Coins className="w-4 h-4" />
               <span>Pot: {pot}₺</span>
             </div>
@@ -1554,11 +1562,16 @@ export const PokerGame: React.FC<PokerGameProps> = ({
                   </div>
                 );
               }
+              const delayMs = slot < 3 ? slot * 110 : 60;
               return (
-                <div key={card.id} className="animate-pop">
+                <div
+                  key={card.id}
+                  className="animate-card-flip"
+                  style={{ animationDelay: `${delayMs}ms` }}
+                >
                   <PlayingCard
                     card={card}
-                    className="!w-12 !h-18 sm:!w-16 sm:!h-24 md:!w-20 md:!h-28"
+                    className="!w-12 !h-18 sm:!w-16 sm:!h-24 md:!w-20 md:!h-28 animate-none!"
                   />
                 </div>
               );
@@ -1577,7 +1590,7 @@ export const PokerGame: React.FC<PokerGameProps> = ({
                 return (
                   <div
                     key={w.playerId}
-                    className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-between gap-2 text-xs sm:text-sm"
+                    className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-between gap-2 text-xs sm:text-sm animate-chip-bounce"
                   >
                     <div className="flex items-center gap-2">
                       <Award className="w-4 h-4 text-amber-300 shrink-0" />
@@ -1590,7 +1603,7 @@ export const PokerGame: React.FC<PokerGameProps> = ({
                         <span className="text-white/70 text-xs">({w.detail})</span>
                       </span>
                     </div>
-                    <span className="font-extrabold text-emerald-300 shrink-0">
+                    <span className="font-extrabold text-emerald-300 shrink-0 animate-chip-bounce">
                       +{w.amount}₺
                     </span>
                   </div>
@@ -1608,9 +1621,11 @@ export const PokerGame: React.FC<PokerGameProps> = ({
               <div className="flex items-center gap-1.5">
                 {myPlayer.holeCards.length > 0 ? (
                   myPlayer.holeCards.map((c) => (
-                    <div key={c.id} className="animate-pop">
-                      <PlayingCard card={{ ...c, faceUp: true }} />
-                    </div>
+                    <PlayingCard
+                      key={c.id}
+                      card={{ ...c, faceUp: true }}
+                      className="animate-card-deal"
+                    />
                   ))
                 ) : (
                   <div className="h-20 sm:h-26 flex items-center px-3 text-xs text-white/40">
@@ -1642,7 +1657,10 @@ export const PokerGame: React.FC<PokerGameProps> = ({
                 <div className="text-xs text-slate-300">
                   Çip: <strong className="text-amber-300">{myPlayer.chips}₺</strong>
                   {myPlayer.bet > 0 && (
-                    <span className="ml-2 text-emerald-300">
+                    <span
+                      key={myPlayer.bet}
+                      className="inline-block ml-2 text-emerald-300 animate-chip-bounce"
+                    >
                       Masadaki Bahis: {myPlayer.bet}₺
                     </span>
                   )}

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowUpDown,
   Bot,
   Crown,
@@ -72,6 +73,10 @@ const PIECE_TR_NAMES: Record<PromotionPieceType, string> = {
   B: 'Fil',
   N: 'At',
 };
+
+function opponentOf(color: PieceColor): PieceColor {
+  return color === 'w' ? 'b' : 'w';
+}
 
 function parseHexRgb(hex: string): { r: number; g: number; b: number } | null {
   const clean = hex.trim().replace(/^#/, '');
@@ -263,6 +268,8 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   const [mode, setMode] = useState<GameMode>(mp.status === 'connected' ? 'wifi' : 'ai');
   const [difficulty, setDifficulty] = useState<AIDifficulty>('medium');
   const [playerColor, setPlayerColor] = useState<PieceColor>('w');
+  const [hostColor, setHostColor] = useState<PieceColor>('w');
+  const [autoFlipLocal, setAutoFlipLocal] = useState<boolean>(false);
   const [state, setState] = useState<ChessState>(() => createInitialChessState());
   const [snapshots, setSnapshots] = useState<ChessState[]>([]);
   const [selected, setSelected] = useState<Coord | null>(null);
@@ -281,16 +288,43 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   const suppressClickRef = useRef<boolean>(false);
   const dragStateRef = useRef<DragState | null>(null);
   dragStateRef.current = dragState;
+  const lastMoveWasDraggedRef = useRef<boolean>(false);
+  const hostColorRef = useRef<PieceColor>(hostColor);
+  hostColorRef.current = hostColor;
+  const hasSyncedConnectRef = useRef<boolean>(false);
 
-  const myWifiColor: PieceColor = mp.isHost ? 'w' : 'b';
+  const myWifiColor: PieceColor = mp.isHost ? hostColor : opponentOf(hostColor);
 
-  // Sync orientation & mode when WiFi connects
+  // Sync orientation & mode when WiFi connects (including when opening already connected)
   useEffect(() => {
     if (mp.status === 'connected') {
-      setMode('wifi');
-      setFlipped(!mp.isHost);
+      if (!hasSyncedConnectRef.current) {
+        hasSyncedConnectRef.current = true;
+        setMode('wifi');
+        const curHost = hostColorRef.current;
+        const myColor = mp.isHost ? curHost : opponentOf(curHost);
+        setFlipped(myColor === 'b');
+        if (mp.isHost) {
+          mp.send({
+            type: 'state',
+            gameId: 'chess',
+            payload: { hostColor: curHost },
+            sender: mp.myName,
+            ts: Date.now(),
+          });
+        }
+      }
+    } else {
+      hasSyncedConnectRef.current = false;
     }
-  }, [mp.status, mp.isHost]);
+  }, [mp]);
+
+  // Auto-flip board in 2-player local mode when enabled
+  useEffect(() => {
+    if (mode === 'local' && autoFlipLocal) {
+      setFlipped(state.turn === 'b');
+    }
+  }, [mode, autoFlipLocal, state.turn]);
 
   // Auto-scroll algebraic move list
   useEffect(() => {
@@ -299,6 +333,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
 
   const resetGame = useCallback(
     (broadcastWifi = true) => {
+      lastMoveWasDraggedRef.current = false;
       setState(createInitialChessState());
       setSnapshots([]);
       setSelected(null);
@@ -308,21 +343,28 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
       setAiThinking(false);
 
       if (mode === 'wifi' && broadcastWifi && mp.status === 'connected') {
+        const nextHostColor = opponentOf(hostColor);
+        const myNextColor = mp.isHost ? nextHostColor : opponentOf(nextHostColor);
+        setHostColor(nextHostColor);
+        setFlipped(myNextColor === 'b');
         const msg: NetMessage = {
           type: 'restart',
           gameId: 'chess',
-          payload: {},
+          payload: { hostColor: nextHostColor },
           sender: mp.myName,
           ts: Date.now(),
         };
         mp.send(msg);
+      } else if (mode === 'local' && autoFlipLocal) {
+        setFlipped(false);
       }
     },
-    [mode, mp]
+    [mode, mp, hostColor, autoFlipLocal]
   );
 
   const commitMove = useCallback(
-    (move: ChessMove, broadcastWifi: boolean) => {
+    (move: ChessMove, broadcastWifi: boolean, wasDragged = false) => {
+      lastMoveWasDraggedRef.current = wasDragged;
       setState((prev) => {
         setSnapshots((snaps) => [...snaps, prev]);
         return applyChessMove(prev, move);
@@ -356,6 +398,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
       if (msg.type === 'move') {
         const payload = msg.payload as NetMovePayload | undefined;
         if (!payload?.from || !payload?.to) return;
+        lastMoveWasDraggedRef.current = false;
         setState((prev) => {
           const legalMove = findMatchingLegalMove(
             prev,
@@ -368,13 +411,30 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
           return applyChessMove(prev, legalMove);
         });
         setPendingPromotion((prevPromo) => (prevPromo?.isPremove ? prevPromo : null));
+      } else if (msg.type === 'state') {
+        const payload = msg.payload as { hostColor?: PieceColor } | undefined;
+        if (payload?.hostColor === 'w' || payload?.hostColor === 'b') {
+          const myColor = mp.isHost ? payload.hostColor : opponentOf(payload.hostColor);
+          setHostColor(payload.hostColor);
+          setFlipped(myColor === 'b');
+        }
       } else if (msg.type === 'restart') {
+        const payload = msg.payload as { hostColor?: PieceColor } | undefined;
+        const nextHostColor: PieceColor =
+          payload?.hostColor === 'w' || payload?.hostColor === 'b'
+            ? payload.hostColor
+            : opponentOf(hostColorRef.current);
+        const myNextColor = mp.isHost ? nextHostColor : opponentOf(nextHostColor);
+        lastMoveWasDraggedRef.current = false;
+        setHostColor(nextHostColor);
+        setFlipped(myNextColor === 'b');
         setState(createInitialChessState());
         setSnapshots([]);
         setSelected(null);
         setPremove(null);
         setDragState(null);
         setPendingPromotion(null);
+        setAiThinking(false);
       }
     });
     return unsub;
@@ -391,7 +451,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
       const aiMove = chooseAIMove(state, difficulty);
       setAiThinking(false);
       if (aiMove) {
-        commitMove(aiMove, false);
+        commitMove(aiMove, false, false);
       }
     }, 180);
 
@@ -477,7 +537,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     if (!legalMove) return;
 
     const timer = window.setTimeout(() => {
-      commitMove(legalMove, mode === 'wifi');
+      commitMove(legalMove, mode === 'wifi', false);
     }, 45);
     return () => window.clearTimeout(timer);
   }, [canInteractNow, premove, state, mode, commitMove]);
@@ -490,7 +550,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   }, [state.status, premove]);
 
   const attemptMoveOrPremove = useCallback(
-    (from: Coord, to: Coord): boolean => {
+    (from: Coord, to: Coord, wasDragged = false): boolean => {
       if (from.row === to.row && from.col === to.col) return false;
 
       if (canInteractNow) {
@@ -511,7 +571,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
             setPendingPromotion({ from, to, isPremove: false });
             return true;
           }
-          commitMove(matchingMoves[0], mode === 'wifi');
+          commitMove(matchingMoves[0], mode === 'wifi', wasDragged);
           return true;
         }
         return false;
@@ -615,7 +675,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
           dropSquare &&
           (dropSquare.row !== current.from.row || dropSquare.col !== current.from.col)
         ) {
-          const applied = attemptMoveOrPremove(current.from, dropSquare);
+          const applied = attemptMoveOrPremove(current.from, dropSquare, true);
           if (!applied) {
             setSelected(null);
           }
@@ -672,7 +732,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
         return;
       }
 
-      if (attemptMoveOrPremove(selected, { row, col })) {
+      if (attemptMoveOrPremove(selected, { row, col }, false)) {
         return;
       }
     }
@@ -708,7 +768,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
       promoType
     );
     if (move) {
-      commitMove(move, mode === 'wifi');
+      commitMove(move, mode === 'wifi', false);
     } else {
       setPendingPromotion(null);
     }
@@ -717,6 +777,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   const handleUndo = () => {
     if (mode === 'wifi' || aiThinking || snapshots.length === 0) return;
 
+    lastMoveWasDraggedRef.current = false;
     setSelected(null);
     setPremove(null);
     setDragState(null);
@@ -739,9 +800,10 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
 
   const handleModeChange = (nextMode: GameMode) => {
     if (nextMode === mode) return;
+    lastMoveWasDraggedRef.current = false;
     setMode(nextMode);
     if (nextMode === 'wifi') {
-      setFlipped(!mp.isHost);
+      setFlipped(myWifiColor === 'b');
       if (mp.status !== 'connected') {
         onOpenWifi();
       }
@@ -760,6 +822,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   };
 
   const handlePlayerColorChange = (color: PieceColor) => {
+    lastMoveWasDraggedRef.current = false;
     setPlayerColor(color);
     setFlipped(color === 'b');
     setState(createInitialChessState());
@@ -1163,22 +1226,64 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
           )}
 
           {mode === 'wifi' && mp.status === 'connected' && (
-            <div
-              className={`theme-surface inline-flex items-center gap-2 px-3 py-1.5 ${panelRadius} ${surfaceBorderClass} text-xs sm:text-sm text-slate-200`}
-              style={{
-                backgroundColor: hexToRgba(theme.board.accent, 0.15),
-                borderColor: hexToRgba(theme.board.accent, 0.45),
-              }}
-            >
-              <span>
-                Rol:{' '}
-                <strong className="text-white">
-                  {mp.isHost ? 'Host (Beyaz)' : 'Misafir (Siyah)'}
-                </strong>
-              </span>
-              <span style={{ color: theme.board.accent }}>•</span>
-              <span>Rakip: {mp.peerName || 'Bağlı'}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className={`theme-surface inline-flex items-center gap-2 px-3 py-1.5 ${panelRadius} ${surfaceBorderClass} text-xs sm:text-sm text-slate-200`}
+                style={{
+                  backgroundColor: hexToRgba(theme.board.accent, 0.15),
+                  borderColor: hexToRgba(theme.board.accent, 0.45),
+                }}
+              >
+                <span>
+                  Rol:{' '}
+                  <strong className="text-white">
+                    {mp.isHost ? 'Host' : 'Misafir'} ({myWifiColor === 'w' ? 'Beyaz' : 'Siyah'})
+                  </strong>
+                </span>
+                <span style={{ color: theme.board.accent }}>•</span>
+                <span>Rakip: {mp.peerName || 'Bağlı'}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => resetGame(true)}
+                className={`theme-surface inline-flex items-center gap-1.5 px-3 py-1.5 ${panelRadius} bg-slate-800/80 hover:bg-slate-700/80 ${surfaceBorderClass} border-slate-700 ${surfaceShadowClass} text-xs sm:text-sm font-medium transition cursor-pointer`}
+                title="Tarafları Değiş (Yeni Oyun)"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+                <span>Tarafları Değiş</span>
+              </button>
             </div>
+          )}
+
+          {mode === 'local' && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !autoFlipLocal;
+                setAutoFlipLocal(next);
+                if (next) {
+                  setFlipped(state.turn === 'b');
+                }
+              }}
+              className={`theme-surface inline-flex items-center gap-1.5 px-3 py-1.5 ${panelRadius} ${surfaceBorderClass} ${surfaceShadowClass} text-xs sm:text-sm font-medium transition cursor-pointer ${
+                autoFlipLocal
+                  ? ''
+                  : 'bg-slate-800/80 hover:bg-slate-700/80 border-slate-700 text-slate-200'
+              }`}
+              style={
+                autoFlipLocal
+                  ? {
+                      backgroundColor: hexToRgba(theme.board.accent, 0.22),
+                      borderColor: hexToRgba(theme.board.accent, 0.6),
+                      color: theme.board.accent,
+                    }
+                  : undefined
+              }
+              title="Her hamleden sonra tahtayı sıradaki oyuncuya çevir"
+            >
+              <ArrowUpDown className="w-3.5 h-3.5" />
+              <span>Oto Çevir</span>
+            </button>
           )}
         </div>
 
@@ -1425,18 +1530,67 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                       )}
 
                       {/* Piece */}
-                      {piece && (
-                        <div
-                          key={`${piece.color}-${piece.type}`}
-                          className={`relative z-10 w-full h-full flex items-center justify-center pointer-events-none transition-transform duration-150 ${
-                            isDragSource ? 'opacity-25 scale-90' : isSelected ? 'scale-110 -translate-y-0.5' : ''
-                          } ${
-                            isKingCheckedSquare ? 'animate-error-shake' : 'animate-piece-drop'
-                          }`}
-                        >
-                          <ChessPieceSvg piece={piece} />
-                        </div>
-                      )}
+                      {piece && (() => {
+                        let glideFrom: Coord | null = null;
+                        if (state.lastMove) {
+                          const isMainDestination =
+                            state.lastMove.to.row === row && state.lastMove.to.col === col;
+                          if (isMainDestination) {
+                            if (!lastMoveWasDraggedRef.current) {
+                              glideFrom = state.lastMove.from;
+                            }
+                          } else if (
+                            Math.abs(state.lastMove.to.col - state.lastMove.from.col) === 2 &&
+                            state.lastMove.to.row === row &&
+                            piece.type === 'R' &&
+                            state.board[state.lastMove.to.row]?.[state.lastMove.to.col]?.type === 'K'
+                          ) {
+                            if (state.lastMove.to.col > state.lastMove.from.col && col === 5) {
+                              glideFrom = { row, col: 7 };
+                            } else if (state.lastMove.to.col < state.lastMove.from.col && col === 3) {
+                              glideFrom = { row, col: 0 };
+                            }
+                          }
+                        }
+
+                        const glideKey = glideFrom
+                          ? `glide-${state.history.length}-${row}-${col}`
+                          : 'piece';
+                        const glideStyle: React.CSSProperties | undefined = glideFrom
+                          ? (() => {
+                              const dFromRow = flipped ? 7 - glideFrom.row : glideFrom.row;
+                              const dFromCol = flipped ? 7 - glideFrom.col : glideFrom.col;
+                              const dToRow = flipped ? 7 - row : row;
+                              const dToCol = flipped ? 7 - col : col;
+                              return {
+                                '--glide-x': `${(dFromCol - dToCol) * 100}%`,
+                                '--glide-y': `${(dFromRow - dToRow) * 100}%`,
+                              } as React.CSSProperties;
+                            })()
+                          : undefined;
+
+                        return (
+                          <div
+                            key={glideKey}
+                            className={`relative z-10 w-full h-full flex items-center justify-center pointer-events-none transition-transform duration-150 ${
+                              isDragSource
+                                ? 'opacity-25 scale-90'
+                                : isSelected
+                                  ? 'scale-110 -translate-y-0.5'
+                                  : ''
+                            } ${
+                              glideFrom
+                                ? 'animate-piece-glide'
+                                : isKingCheckedSquare
+                                  ? 'animate-error-shake'
+                                  : ''
+                            }`}
+                            style={glideStyle}
+                          >
+                            <ChessPieceSvg piece={piece} />
+                          </div>
+                        );
+                      })()}
 
                       {/* Legal move indicator */}
                       {legalTarget && !isCaptureTarget && (
@@ -1576,7 +1730,7 @@ export const ChessGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                     className={`w-full py-2.5 px-4 ${panelRadius} font-semibold text-sm transition hover:brightness-110 cursor-pointer`}
                     style={{ backgroundColor: theme.board.accent, color: accentTextColor }}
                   >
-                    Yeni Oyun Başlat
+                    {mode === 'wifi' ? 'Yeni Oyun (Taraflar Değişir)' : 'Yeni Oyun Başlat'}
                   </button>
                 </div>
               </div>

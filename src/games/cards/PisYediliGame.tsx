@@ -510,6 +510,30 @@ export const PisYediliGame: React.FC<CardGameComponentProps> = ({
   const myHand = state.hands[myIndex];
   const oppHand = state.hands[oppIndex];
   const topCard = state.discard[state.discard.length - 1];
+  const discardThrowerRef = useRef<{ cardId: string; animClass: string }>({
+    cardId: topCard?.id ?? '',
+    animClass: 'animate-card-deal',
+  });
+
+  const currentTopId = topCard?.id ?? '';
+  if (discardThrowerRef.current.cardId !== currentTopId) {
+    let animClass = 'animate-card-deal';
+    if (!(state.seq === 1 && state.discard.length === 1) && topCard) {
+      let thrower: 0 | 1;
+      if (state.phase === 'finished' && state.winner !== null) {
+        thrower = state.winner;
+      } else if (state.phase === 'chooseSuit' && state.suitChooser !== null) {
+        thrower = state.suitChooser;
+      } else if (topCard.rank === 'A' || topCard.rank === '10') {
+        thrower = state.turn;
+      } else {
+        thrower = state.turn === 0 ? 1 : 0;
+      }
+      animClass = thrower === myIndex ? 'animate-card-from-bottom' : 'animate-card-from-top';
+    }
+    discardThrowerRef.current = { cardId: currentTopId, animClass };
+  }
+  const topDiscardAnimClass = discardThrowerRef.current.animClass;
   const isMyTurn = state.phase === 'playing' && state.turn === myIndex;
   const isMySuitChoice = state.phase === 'chooseSuit' && state.suitChooser === myIndex;
   const wifiWaiting = mode === 'wifi' && mp.status !== 'connected';
@@ -682,7 +706,11 @@ export const PisYediliGame: React.FC<CardGameComponentProps> = ({
                 {/* Discard Pile */}
                 <div className="flex flex-col items-center gap-1.5">
                   <div className="relative">
-                    <PlayingCard card={topCard} />
+                    <PlayingCard
+                      key={topCard.id}
+                      card={topCard}
+                      className={topDiscardAnimClass}
+                    />
                     <span
                       className={`absolute -bottom-2 -right-2 w-7 h-7 rounded-full bg-white border border-slate-300 shadow flex items-center justify-center text-base font-bold ${
                         isRedSuit(state.activeSuit) ? 'text-rose-600' : 'text-slate-900'

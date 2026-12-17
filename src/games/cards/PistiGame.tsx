@@ -496,6 +496,18 @@ export const PistiGame: React.FC<CardGameComponentProps> = ({
       ? gameState.tablePile[gameState.tablePile.length - 1]
       : null;
 
+  const isInitialTableDeal =
+    gameState.deck.length === 40 &&
+    gameState.tablePile.length === 4 &&
+    gameState.captured[0].length === 0 &&
+    gameState.captured[1].length === 0;
+  const lastMover: 0 | 1 = gameState.turn === 0 ? 1 : 0;
+  const topTableAnimClass = isInitialTableDeal
+    ? ''
+    : lastMover === myIndex
+      ? 'animate-card-from-bottom'
+      : 'animate-card-from-top';
+
   return (
     <div className="min-h-dvh flex flex-col bg-slate-950 text-slate-100 safe-top safe-bottom">
       {/* Header */}
@@ -672,7 +684,7 @@ export const PistiGame: React.FC<CardGameComponentProps> = ({
               {gameState.lastCaptureBanner && (
                 <div
                   key={gameState.lastCaptureBanner.key}
-                  className="animate-pop inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400 text-slate-950 font-bold text-xs shadow-lg"
+                  className="animate-capture-pop inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400 text-slate-950 font-bold text-xs shadow-lg"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>
@@ -722,8 +734,11 @@ export const PistiGame: React.FC<CardGameComponentProps> = ({
                               className={isTop ? 'relative z-10' : 'absolute inset-0'}
                             >
                               <PlayingCard
+                                key={card.id}
                                 card={card}
                                 faceDown={!isTop && card.faceUp === false}
+                                animate={isTop}
+                                className={isTop ? topTableAnimClass : ''}
                               />
                             </div>
                           );

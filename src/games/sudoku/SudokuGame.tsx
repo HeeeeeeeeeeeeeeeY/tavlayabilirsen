@@ -993,7 +993,7 @@ export const SudokuGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                     key={`${r}-${c}`}
                     type="button"
                     onClick={() => setSelected({ row: r, col: c })}
-                    className={`relative flex items-center justify-center select-none transition-colors duration-100 focus:outline-none cursor-pointer hover:brightness-125 ${
+                    className={`relative flex items-center justify-center select-none transition-all duration-150 ease-out focus:outline-none cursor-pointer hover:brightness-125 ${
                       isSelected ? 'z-10' : ''
                     }`}
                     style={cellStyle}
@@ -1022,8 +1022,8 @@ export const SudokuGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                           return (
                             <span
                               key={d}
-                              className={`flex items-center justify-center text-[8px] sm:text-[10px] leading-none ${
-                                isHighlightedNote ? 'font-bold' : 'font-medium text-slate-400'
+                              className={`flex items-center justify-center text-[8px] sm:text-[10px] leading-none transition-all duration-150 ease-out ${
+                                isHighlightedNote ? 'font-bold scale-110' : 'font-medium text-slate-400'
                               }`}
                               style={
                                 isHighlightedNote
@@ -1046,7 +1046,7 @@ export const SudokuGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
           {/* Completion Celebration Overlay */}
           {completed && (
             <div
-              className={`theme-surface absolute inset-0 z-20 ${cardRadius} bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center animate-pop ${surfaceBorderClass}`}
+              className={`theme-surface absolute inset-0 z-20 ${cardRadius} bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center animate-capture-pop ${surfaceBorderClass}`}
               style={{ borderColor: theme.board.accent }}
             >
               <div
@@ -1185,7 +1185,7 @@ export const SudokuGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                 type="button"
                 disabled={completed || isExhausted}
                 onClick={() => handleDigitInput(digit)}
-                className={`theme-surface flex flex-col items-center justify-center py-2 sm:py-2.5 ${ctrlRadius} ${surfaceBorderClass} ${surfaceShadowClass} font-bold transition active:scale-95 hover:brightness-110 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${
+                className={`theme-surface flex flex-col items-center justify-center py-2 sm:py-2.5 ${ctrlRadius} ${surfaceBorderClass} ${surfaceShadowClass} font-bold transition-all duration-150 ease-out active:scale-95 hover:brightness-110 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${
                   notesMode ? '' : 'bg-slate-900/90 text-white'
                 }`}
                 style={

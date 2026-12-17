@@ -628,7 +628,10 @@ export const BlackjackGame: React.FC<BlackjackGameProps> = ({
               <span>WiFi / Online</span>
             </button>
           )}
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/40 border border-amber-400/35 text-sm font-bold text-amber-300">
+          <div
+            key={balance}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/40 border border-amber-400/35 text-sm font-bold text-amber-300 animate-chip-bounce"
+          >
             <Coins className="w-4 h-4" />
             <span className="tabular-nums">{balance}₺</span>
           </div>
@@ -738,12 +741,12 @@ export const BlackjackGame: React.FC<BlackjackGameProps> = ({
           ) : (
             <div className="flex items-center justify-center flex-wrap gap-2">
               {dealerCards.map((card, idx) => (
-                <div key={card.id} className="animate-pop">
-                  <PlayingCard
-                    card={card}
-                    faceDown={dealerHidden && idx === 1}
-                  />
-                </div>
+                <PlayingCard
+                  key={card.id}
+                  card={card}
+                  faceDown={dealerHidden && idx === 1}
+                  className="animate-card-from-top"
+                />
               ))}
             </div>
           )}
@@ -756,7 +759,10 @@ export const BlackjackGame: React.FC<BlackjackGameProps> = ({
               <div className="text-xs uppercase tracking-wider text-emerald-200/70">
                 Mevcut Bahis
               </div>
-              <div className="px-5 py-2 rounded-2xl bg-black/40 border border-amber-400/40 text-2xl font-extrabold text-amber-300 tabular-nums">
+              <div
+                key={pendingBet}
+                className="px-5 py-2 rounded-2xl bg-black/40 border border-amber-400/40 text-2xl font-extrabold text-amber-300 tabular-nums animate-chip-bounce"
+              >
                 {pendingBet}₺
               </div>
               {balance === 0 && (
@@ -816,19 +822,25 @@ export const BlackjackGame: React.FC<BlackjackGameProps> = ({
 
                     <div className="flex items-center justify-center flex-wrap gap-1.5 sm:gap-2 py-1">
                       {hand.cards.map((card) => (
-                        <div key={card.id} className="animate-pop">
-                          <PlayingCard card={card} />
-                        </div>
+                        <PlayingCard
+                          key={card.id}
+                          card={card}
+                          className="animate-card-from-bottom"
+                        />
                       ))}
                     </div>
 
                     <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
-                      <span className="px-2.5 py-0.5 rounded-full bg-black/35 text-slate-200">
+                      <span
+                        key={hand.bet}
+                        className="px-2.5 py-0.5 rounded-full bg-black/35 text-slate-200 animate-chip-bounce"
+                      >
                         Bahis: <strong className="text-amber-300">{hand.bet}₺</strong>
                       </span>
                       {outcomeText && (
                         <span
-                          className={`px-2.5 py-0.5 rounded-full border font-bold ${outcomeColor}`}
+                          key={hand.outcome}
+                          className={`px-2.5 py-0.5 rounded-full border font-bold animate-chip-bounce ${outcomeColor}`}
                         >
                           {outcomeText}
                         </span>
@@ -846,7 +858,7 @@ export const BlackjackGame: React.FC<BlackjackGameProps> = ({
           {phase === 'betting' && (
             <div className="flex flex-col gap-3">
               <div className="flex items-center justify-center flex-wrap gap-2 sm:gap-3">
-                {CHIP_VALUES.map((chip) => {
+                {CHIP_VALUES.map((chip, idx) => {
                   const disabled = pendingBet + chip > balance;
                   return (
                     <button
@@ -854,7 +866,8 @@ export const BlackjackGame: React.FC<BlackjackGameProps> = ({
                       type="button"
                       disabled={disabled}
                       onClick={() => setPendingBet((b) => Math.min(balance, b + chip))}
-                      className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-gradient-to-br ${CHIP_STYLES[chip]} border-4 border-dashed font-extrabold text-xs sm:text-sm shadow-lg hover:scale-105 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer flex items-center justify-center`}
+                      style={{ animationDelay: `${idx * 35}ms` }}
+                      className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-gradient-to-br ${CHIP_STYLES[chip]} border-4 border-dashed font-extrabold text-xs sm:text-sm shadow-lg hover:scale-105 active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer flex items-center justify-center animate-chip-bounce`}
                     >
                       +{chip}
                     </button>

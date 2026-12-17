@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -54,6 +54,96 @@ const DIE_PIPS: Record<number, number[]> = {
   5: [0, 2, 4, 6, 8],
   6: [0, 2, 3, 5, 6, 8],
 };
+
+interface LastMoveState {
+  id: number;
+  from: MoveSource;
+  to: MoveTarget;
+  player: Player;
+  hit?: boolean;
+  fromCenter?: { x: number; y: number } | null;
+  hitFromCenter?: { x: number; y: number } | null;
+}
+
+function getZoneSelector(zone: string): string {
+  return `[data-tavla-zone="${zone}"]`;
+}
+
+function getRectCenter(rect: DOMRect): { x: number; y: number } {
+  return {
+    x: rect.left + rect.width / 2,
+    y: rect.top + rect.height / 2,
+  };
+}
+
+function getSourceZoneKey(from: MoveSource, player: Player): string {
+  return from === 'bar' ? `bar-${player}` : `point-${from}`;
+}
+
+function getTargetZoneKey(to: MoveTarget, player: Player): string {
+  return to === 'off' ? `off-${player}` : `point-${to}`;
+}
+
+function inferSingleMoveFromDiff(
+  prev: TavlaState,
+  next: TavlaState
+): { from: MoveSource; to: MoveTarget; player: Player; hit: boolean } | null {
+  const checkPlayerDiff = (player: Player) => {
+    const sources: MoveSource[] = [];
+    const targets: MoveTarget[] = [];
+
+    const barDiff = next.bar[player] - prev.bar[player];
+    if (barDiff === -1) sources.push('bar');
+    else if (barDiff !== 0) return null;
+
+    const offDiff = next.off[player] - prev.off[player];
+    if (offDiff === 1) targets.push('off');
+    else if (offDiff !== 0) return null;
+
+    for (let pt = 1; pt <= 24; pt++) {
+      const d = getCheckerCount(next.points, pt, player) - getCheckerCount(prev.points, pt, player);
+      if (d === -1) sources.push(pt);
+      else if (d === 1) targets.push(pt);
+      else if (d !== 0) return null;
+    }
+
+    if (sources.length === 1 && targets.length === 1) {
+      return { from: sources[0], to: targets[0] };
+    }
+    return null;
+  };
+
+  const candidates: Player[] = [prev.turn, getOpponent(prev.turn)];
+  for (const player of candidates) {
+    const move = checkPlayerDiff(player);
+    if (!move) continue;
+
+    const opp = getOpponent(player);
+    const oppBarDiff = next.bar[opp] - prev.bar[opp];
+    const oppOffDiff = next.off[opp] - prev.off[opp];
+    if (oppOffDiff !== 0) continue;
+
+    let oppOtherDiff = false;
+    let oppHitAtTarget = false;
+    for (let pt = 1; pt <= 24; pt++) {
+      const d = getCheckerCount(next.points, pt, opp) - getCheckerCount(prev.points, pt, opp);
+      if (d === 0) continue;
+      if (d === -1 && pt === move.to && oppBarDiff === 1) {
+        oppHitAtTarget = true;
+      } else {
+        oppOtherDiff = true;
+        break;
+      }
+    }
+
+    if (oppOtherDiff) continue;
+    if (oppBarDiff !== 0 && !oppHitAtTarget) continue;
+
+    return { from: move.from, to: move.to, player, hit: oppHitAtTarget };
+  }
+
+  return null;
+}
 
 function playerNameTr(player: Player): string {
   return player === 'white' ? 'Beyaz' : 'Siyah';
@@ -133,9 +223,17 @@ interface CheckerDiscProps {
   player: Player;
   selected?: boolean;
   badge?: number;
+  isTop?: boolean;
+  suppressDrop?: boolean;
 }
 
-const CheckerDisc: React.FC<CheckerDiscProps> = ({ player, selected = false, badge }) => {
+const CheckerDisc: React.FC<CheckerDiscProps> = ({
+  player,
+  selected = false,
+  badge,
+  isTop = false,
+  suppressDrop = false,
+}) => {
   const { theme } = useTheme();
   const isPixel = Boolean(theme.isPixel);
   const isAnime = Boolean(theme.isAnime);
@@ -145,9 +243,12 @@ const CheckerDisc: React.FC<CheckerDiscProps> = ({ player, selected = false, bad
 
   return (
     <div
+      data-tavla-top={isTop ? 'true' : undefined}
       className={`relative w-6 h-6 sm:w-8 sm:h-8 md:w-9 md:h-9 ${
         isPixel ? 'rounded-sm border-2' : isAnime ? 'rounded-full border-[2.5px]' : 'rounded-full border-2'
-      } shrink-0 flex items-center justify-center transition-transform duration-150 animate-piece-drop ${
+      } shrink-0 flex items-center justify-center transition-transform duration-150 ${
+        suppressDrop ? '' : 'animate-piece-drop'
+      } ${
         selected ? 'scale-110 z-20' : ''
       } ${isWhite ? 'text-slate-900' : 'text-slate-50'}`}
       style={{
@@ -201,10 +302,17 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   const [selectedFrom, setSelectedFrom] = useState<MoveSource | null>(null);
   const [notification, setNotification] = useState<string | null>(null);
   const [isRolling, setIsRolling] = useState(false);
+  const [rollNonce, setRollNonce] = useState(0);
   const [isPassingTurn, setIsPassingTurn] = useState(false);
   const [showRules, setShowRules] = useState(false);
+  const [lastMove, setLastMove] = useState<LastMoveState | null>(null);
 
+  const boardRef = useRef<HTMLDivElement | null>(null);
   const rollIdRef = useRef(0);
+  const moveIdRef = useRef(0);
+  const animatedMoveIdRef = useRef(0);
+  const activeAnimationsRef = useRef<Array<{ cancel: () => void }>>([]);
+  const lastStarterRef = useRef<Player>('white');
   const timersRef = useRef<number[]>([]);
   const gameEpochRef = useRef(0);
   const prevConnectedRef = useRef(mp.status === 'connected');
@@ -212,6 +320,44 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   scoresRef.current = scores;
   const stateRef = useRef(state);
   stateRef.current = state;
+
+  const cancelActiveAnimations = useCallback(() => {
+    for (const anim of activeAnimationsRef.current) {
+      anim.cancel();
+    }
+    activeAnimationsRef.current = [];
+  }, []);
+
+  const measureZoneCenter = useCallback((zoneKey: string): { x: number; y: number } | null => {
+    const root = boardRef.current;
+    if (!root) return null;
+    const zoneEl = root.querySelector<HTMLElement>(getZoneSelector(zoneKey));
+    if (!zoneEl) return null;
+    const topPiece = zoneEl.querySelector<HTMLElement>('[data-tavla-top="true"]');
+    const rect = (topPiece ?? zoneEl).getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return null;
+    return getRectCenter(rect);
+  }, []);
+
+  const recordMoveAnimation = useCallback(
+    (from: MoveSource, to: MoveTarget, player: Player, hit?: boolean) => {
+      const fromZone = getSourceZoneKey(from, player);
+      const toZone = getTargetZoneKey(to, player);
+      const fromCenter = measureZoneCenter(fromZone);
+      const hitFromCenter = hit ? measureZoneCenter(toZone) : null;
+      moveIdRef.current += 1;
+      setLastMove({
+        id: moveIdRef.current,
+        from,
+        to,
+        player,
+        hit,
+        fromCenter,
+        hitFromCenter,
+      });
+    },
+    [measureZoneCenter]
+  );
 
   const clearScheduledTimers = useCallback(() => {
     for (const id of timersRef.current) {
@@ -230,27 +376,142 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   }, []);
 
   useEffect(() => {
-    return () => clearScheduledTimers();
-  }, [clearScheduledTimers]);
+    return () => {
+      clearScheduledTimers();
+      cancelActiveAnimations();
+    };
+  }, [clearScheduledTimers, cancelActiveAnimations]);
+
+  useLayoutEffect(() => {
+    if (!lastMove || lastMove.id === animatedMoveIdRef.current) return;
+    animatedMoveIdRef.current = lastMove.id;
+
+    cancelActiveAnimations();
+
+    const root = boardRef.current;
+    if (!root) return;
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) return;
+
+    const animatePieceGlide = (
+      fromCenter: { x: number; y: number } | null | undefined,
+      fromZoneKey: string,
+      toZoneKey: string
+    ) => {
+      const toZoneEl = root.querySelector<HTMLElement>(getZoneSelector(toZoneKey));
+      if (!toZoneEl) return;
+      const targetPieceEl = toZoneEl.querySelector<HTMLElement>('[data-tavla-top="true"]');
+      if (!targetPieceEl) return;
+
+      let startCenter = fromCenter ?? null;
+      if (!startCenter) {
+        const fromZoneEl = root.querySelector<HTMLElement>(getZoneSelector(fromZoneKey));
+        if (!fromZoneEl) return;
+        const fromRect = fromZoneEl.getBoundingClientRect();
+        if (fromRect.width === 0 && fromRect.height === 0) return;
+        startCenter = getRectCenter(fromRect);
+      }
+
+      const endRect = targetPieceEl.getBoundingClientRect();
+      if (endRect.width === 0 && endRect.height === 0) return;
+      const endCenter = getRectCenter(endRect);
+
+      const dx = startCenter.x - endCenter.x;
+      const dy = startCenter.y - endCenter.y;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+
+      targetPieceEl.style.setProperty('--glide-x', `${dx}px`);
+      targetPieceEl.style.setProperty('--glide-y', `${dy}px`);
+
+      toZoneEl.style.zIndex = '40';
+      targetPieceEl.style.zIndex = '50';
+
+      const restoreStyles = () => {
+        toZoneEl.style.removeProperty('z-index');
+        targetPieceEl.style.removeProperty('z-index');
+      };
+
+      if (typeof targetPieceEl.animate === 'function') {
+        const anim = targetPieceEl.animate(
+          [
+            { transform: `translate3d(${dx}px, ${dy}px, 0) scale(1.1)` },
+            { transform: `translate3d(${dx * 0.28}px, ${dy * 0.28}px, 0) scale(1.14)`, offset: 0.48 },
+            { transform: 'translate3d(0, 0, 0) scale(0.97)', offset: 0.88 },
+            { transform: 'translate3d(0, 0, 0) scale(1)' },
+          ],
+          {
+            duration: 260,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            fill: 'none',
+          }
+        );
+        const entry = {
+          cancel: () => {
+            anim.cancel();
+            restoreStyles();
+          },
+        };
+        anim.onfinish = () => {
+          restoreStyles();
+          activeAnimationsRef.current = activeAnimationsRef.current.filter((a) => a !== entry);
+        };
+        anim.oncancel = () => {
+          restoreStyles();
+        };
+        activeAnimationsRef.current.push(entry);
+      } else {
+        targetPieceEl.classList.remove('animate-piece-glide');
+        void targetPieceEl.offsetWidth;
+        targetPieceEl.classList.add('animate-piece-glide');
+        const timerId = window.setTimeout(() => {
+          targetPieceEl.classList.remove('animate-piece-glide');
+          restoreStyles();
+        }, 270);
+        activeAnimationsRef.current.push({
+          cancel: () => {
+            window.clearTimeout(timerId);
+            targetPieceEl.classList.remove('animate-piece-glide');
+            restoreStyles();
+          },
+        });
+      }
+    };
+
+    const fromZoneKey = getSourceZoneKey(lastMove.from, lastMove.player);
+    const toZoneKey = getTargetZoneKey(lastMove.to, lastMove.player);
+    animatePieceGlide(lastMove.fromCenter, fromZoneKey, toZoneKey);
+
+    if (lastMove.hit) {
+      const opponent = getOpponent(lastMove.player);
+      animatePieceGlide(lastMove.hitFromCenter, toZoneKey, `bar-${opponent}`);
+    }
+  }, [lastMove, cancelActiveAnimations]);
 
   // Switch automatically to wifi when a connection completes
   useEffect(() => {
     const connectedNow = mp.status === 'connected';
     if (connectedNow && !prevConnectedRef.current) {
       clearScheduledTimers();
+      cancelActiveAnimations();
       gameEpochRef.current += 1;
+      lastStarterRef.current = 'white';
       const fresh = createInitialState('white');
       setMode('wifi');
       setState(fresh);
       setScores({ white: 0, black: 0 });
       setTurnSnapshots([]);
       setSelectedFrom(null);
+      setLastMove(null);
       setIsRolling(false);
       setIsPassingTurn(false);
       setNotification('WiFi bağlantısı kuruldu! Beyaz (Kurucu) başlar.');
     }
     prevConnectedRef.current = connectedNow;
-  }, [mp.status, clearScheduledTimers]);
+  }, [mp.status, clearScheduledTimers, cancelActiveAnimations]);
 
   const myWifiColor: Player = mp.isHost ? 'white' : 'black';
 
@@ -299,7 +560,23 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
         if (!isTavlaSyncPayload(msg.payload)) return;
         clearScheduledTimers();
         const incoming = msg.payload;
-        setState(cloneState(incoming.state));
+        const nextState = cloneState(incoming.state);
+
+        if (msg.type === 'restart') {
+          cancelActiveAnimations();
+          gameEpochRef.current += 1;
+          lastStarterRef.current = nextState.turn;
+          setLastMove(null);
+        } else {
+          const inferred = inferSingleMoveFromDiff(stateRef.current, nextState);
+          if (inferred) {
+            recordMoveAnimation(inferred.from, inferred.to, inferred.player, inferred.hit);
+          } else {
+            setLastMove(null);
+          }
+        }
+
+        setState(nextState);
         setScores({ ...incoming.scores });
         setTurnSnapshots([]);
         setSelectedFrom(null);
@@ -308,15 +585,16 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
 
         if (incoming.rollId !== undefined && incoming.rollId !== rollIdRef.current) {
           rollIdRef.current = incoming.rollId;
+          setRollNonce((n) => n + 1);
           setIsRolling(true);
-          scheduleTimer(() => setIsRolling(false), 380);
+          scheduleTimer(() => setIsRolling(false), 460);
         } else {
           setIsRolling(false);
         }
       }
     });
     return unsubscribe;
-  }, [mode, mp, clearScheduledTimers, scheduleTimer]);
+  }, [mode, mp, clearScheduledTimers, scheduleTimer, cancelActiveAnimations, recordMoveAnimation]);
 
   // Compute legal moves & valid targets for current selection
   const allLegalMoves = useMemo(() => {
@@ -354,16 +632,26 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   const resetGame = useCallback(
     (resetScores: boolean) => {
       clearScheduledTimers();
+      cancelActiveAnimations();
       gameEpochRef.current += 1;
-      const fresh = createInitialState('white');
+      const nextStarter: Player = resetScores
+        ? 'white'
+        : lastStarterRef.current === 'white'
+        ? 'black'
+        : 'white';
+      lastStarterRef.current = nextStarter;
+      const fresh = createInitialState(nextStarter);
       const nextScores = resetScores ? { white: 0, black: 0 } : scores;
       setState(fresh);
       if (resetScores) setScores(nextScores);
       setTurnSnapshots([]);
       setSelectedFrom(null);
+      setLastMove(null);
       setIsRolling(false);
       setIsPassingTurn(false);
-      const msg = resetScores ? 'Yeni maç başlatıldı. Beyaz başlar.' : 'Yeni el başlatıldı. Beyaz başlar.';
+      const msg = resetScores
+        ? 'Yeni maç başlatıldı. Beyaz başlar.'
+        : `Yeni el başlatıldı. ${playerNameTr(nextStarter)} başlar.`;
       setNotification(msg);
 
       if (mode === 'wifi' && mp.status === 'connected') {
@@ -381,7 +669,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
         });
       }
     },
-    [clearScheduledTimers, mode, mp, scores]
+    [clearScheduledTimers, cancelActiveAnimations, mode, mp, scores]
   );
 
   const handleModeChange = (nextMode: GameMode) => {
@@ -390,12 +678,15 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
       return;
     }
     clearScheduledTimers();
+    cancelActiveAnimations();
     gameEpochRef.current += 1;
+    lastStarterRef.current = 'white';
     setMode(nextMode);
     setState(createInitialState('white'));
     setScores({ white: 0, black: 0 });
     setTurnSnapshots([]);
     setSelectedFrom(null);
+    setLastMove(null);
     setIsRolling(false);
     setIsPassingTurn(false);
     setNotification(
@@ -429,6 +720,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
   const handleRollDice = () => {
     if (!canHumanAct || state.dice !== null) return;
     const epoch = gameEpochRef.current;
+    setRollNonce((n) => n + 1);
     setIsRolling(true);
     setSelectedFrom(null);
 
@@ -462,7 +754,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
           passTurnNow(rolled, scores, autoMsg);
         }, 1000);
       }
-    }, 380);
+    }, 460);
   };
 
   const executeHumanMove = (from: MoveSource, to: MoveTarget) => {
@@ -474,6 +766,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     const snapshot = cloneState(state);
     const nextState = applySingleMove(state, move);
 
+    recordMoveAnimation(move.from, move.to, state.turn, move.hit);
     setTurnSnapshots((prev) => [...prev, snapshot]);
     setState(nextState);
     setSelectedFrom(null);
@@ -532,6 +825,12 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     if (!canHumanAct || turnSnapshots.length === 0) return;
     const prev = turnSnapshots[turnSnapshots.length - 1];
     const nextSnapshots = turnSnapshots.slice(0, -1);
+    const inferred = inferSingleMoveFromDiff(state, prev);
+    if (inferred) {
+      recordMoveAnimation(inferred.from, inferred.to, inferred.player, inferred.hit);
+    } else {
+      setLastMove(null);
+    }
     setTurnSnapshots(nextSnapshots);
     setState(prev);
     setSelectedFrom(null);
@@ -560,6 +859,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
         return;
       }
 
+      setRollNonce((n) => n + 1);
       setIsRolling(true);
       const { state: rolled, hasMoves } = startTurnWithRoll(currentState);
       const diceText = `${rolled.dice?.[0]}-${rolled.dice?.[1]}`;
@@ -590,6 +890,8 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
         aiMoves.forEach((mv, idx) => {
           const stepTimer = window.setTimeout(() => {
             if (gameEpochRef.current !== epoch) return;
+            const movingPlayer = cur.turn;
+            recordMoveAnimation(mv.from, mv.to, movingPlayer, mv.hit);
             cur = applySingleMove(cur, mv);
             setState(cloneState(cur));
 
@@ -627,7 +929,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
           }, 460 * (idx + 1));
           timersRef.current.push(stepTimer);
         });
-      }, 380);
+      }, 460);
       timersRef.current.push(settleTimer);
     }, 420);
     timersRef.current.push(rollStartTimer);
@@ -635,7 +937,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
     return () => {
       clearScheduledTimers();
     };
-  }, [mode, state.turn, state.winner, clearScheduledTimers, passTurnNow]);
+  }, [mode, state.turn, state.winner, clearScheduledTimers, passTurnNow, recordMoveAnimation]);
 
   const handlePointClick = (point: number) => {
     if (!canHumanAct || state.dice === null) return;
@@ -734,6 +1036,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
       <button
         key={point}
         type="button"
+        data-tavla-zone={`point-${point}`}
         onClick={() => handlePointClick(point)}
         aria-label={`Hane ${point}`}
         className={`relative flex-1 min-w-0 h-36 sm:h-44 md:h-52 flex flex-col items-center select-none group focus:outline-none ${
@@ -793,12 +1096,19 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
           {owner &&
             Array.from({ length: visibleCount }, (_, idx) => {
               const isTopChecker = idx === visibleCount - 1;
+              const isGlideTarget =
+                isTopChecker &&
+                lastMove !== null &&
+                lastMove.to === point &&
+                lastMove.player === owner;
               return (
                 <CheckerDisc
                   key={`${owner}-${idx}`}
                   player={owner}
                   selected={isSelected && isTopChecker}
                   badge={isTopChecker ? overflowCount : undefined}
+                  isTop={isTopChecker}
+                  suppressDrop={isGlideTarget}
                 />
               );
             })}
@@ -1102,7 +1412,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
             ...(isPixel ? { boxShadow: '6px 6px 0 #000000' } : {}),
           }}
         >
-          <div className="flex items-stretch gap-1.5 sm:gap-2.5">
+          <div ref={boardRef} className="flex items-stretch gap-1.5 sm:gap-2.5">
             {/* Main Felt Playfield */}
             <div
               className={`flex-1 ${
@@ -1160,13 +1470,18 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                 }}
               >
                 {/* Black Bar Checkers (Top) */}
-                <div className="flex flex-col items-center gap-1">
+                <div
+                  data-tavla-zone="bar-black"
+                  className="flex flex-col items-center justify-center gap-1 min-h-7 sm:min-h-9 min-w-7 sm:min-w-9"
+                >
                   {state.bar.black > 0 && (
                     <CheckerDisc
                       key={`bar-black-${state.bar.black}`}
                       player="black"
                       selected={selectedFrom === 'bar' && state.turn === 'black'}
                       badge={state.bar.black > 1 ? state.bar.black : undefined}
+                      isTop
+                      suppressDrop={Boolean(lastMove?.hit && lastMove.player === 'white')}
                     />
                   )}
                 </div>
@@ -1176,13 +1491,18 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                 </span>
 
                 {/* White Bar Checkers (Bottom) */}
-                <div className="flex flex-col items-center gap-1">
+                <div
+                  data-tavla-zone="bar-white"
+                  className="flex flex-col items-center justify-center gap-1 min-h-7 sm:min-h-9 min-w-7 sm:min-w-9"
+                >
                   {state.bar.white > 0 && (
                     <CheckerDisc
                       key={`bar-white-${state.bar.white}`}
                       player="white"
                       selected={selectedFrom === 'bar' && state.turn === 'white'}
                       badge={state.bar.white > 1 ? state.bar.white : undefined}
+                      isTop
+                      suppressDrop={Boolean(lastMove?.hit && lastMove.player === 'black')}
                     />
                   )}
                 </div>
@@ -1194,6 +1514,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
               {/* Black Bear-Off (Top Right) */}
               <button
                 type="button"
+                data-tavla-zone="off-black"
                 onClick={() => handleBearOffClick('black')}
                 aria-label="Siyah Pul Toplama Alanı"
                 className={`relative flex-1 ${
@@ -1231,18 +1552,26 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                   {state.off.black}/15
                 </span>
                 <div className="w-full flex flex-col gap-0.5 items-center my-auto">
-                  {Array.from({ length: state.off.black }, (_, i) => (
-                    <div
-                      key={i}
-                      className={`w-6 sm:w-9 h-1.5 sm:h-2 animate-piece-drop ${
-                        isPixel ? 'rounded-none border-2' : isAnime ? 'rounded-sm border-2' : 'rounded-sm border'
-                      }`}
-                      style={{
-                        backgroundColor: theme.board.pieceDarkBg,
-                        borderColor: isAnime ? '#090d16' : theme.board.pieceDarkBorder,
-                      }}
-                    />
-                  ))}
+                  {Array.from({ length: state.off.black }, (_, i) => {
+                    const isTopOff = i === state.off.black - 1;
+                    const isGlideTarget =
+                      isTopOff && lastMove?.to === 'off' && lastMove.player === 'black';
+                    return (
+                      <div
+                        key={i}
+                        data-tavla-top={isTopOff ? 'true' : undefined}
+                        className={`w-6 sm:w-9 h-1.5 sm:h-2 ${
+                          isGlideTarget ? '' : 'animate-piece-drop'
+                        } ${
+                          isPixel ? 'rounded-none border-2' : isAnime ? 'rounded-sm border-2' : 'rounded-sm border'
+                        }`}
+                        style={{
+                          backgroundColor: theme.board.pieceDarkBg,
+                          borderColor: isAnime ? '#090d16' : theme.board.pieceDarkBorder,
+                        }}
+                      />
+                    );
+                  })}
                 </div>
                 <span className="text-[8px] sm:text-[9px] uppercase tracking-tight text-slate-300/70">
                   Siyah
@@ -1252,6 +1581,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
               {/* White Bear-Off (Bottom Right) */}
               <button
                 type="button"
+                data-tavla-zone="off-white"
                 onClick={() => handleBearOffClick('white')}
                 aria-label="Beyaz Pul Toplama Alanı"
                 className={`relative flex-1 ${
@@ -1289,18 +1619,26 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
                   Beyaz
                 </span>
                 <div className="w-full flex flex-col-reverse gap-0.5 items-center my-auto">
-                  {Array.from({ length: state.off.white }, (_, i) => (
-                    <div
-                      key={i}
-                      className={`w-6 sm:w-9 h-1.5 sm:h-2 animate-piece-drop ${
-                        isPixel ? 'rounded-none border-2' : isAnime ? 'rounded-sm border-2' : 'rounded-sm border'
-                      }`}
-                      style={{
-                        backgroundColor: theme.board.pieceLightBg,
-                        borderColor: isAnime ? '#090d16' : theme.board.pieceLightBorder,
-                      }}
-                    />
-                  ))}
+                  {Array.from({ length: state.off.white }, (_, i) => {
+                    const isTopOff = i === state.off.white - 1;
+                    const isGlideTarget =
+                      isTopOff && lastMove?.to === 'off' && lastMove.player === 'white';
+                    return (
+                      <div
+                        key={i}
+                        data-tavla-top={isTopOff ? 'true' : undefined}
+                        className={`w-6 sm:w-9 h-1.5 sm:h-2 ${
+                          isGlideTarget ? '' : 'animate-piece-drop'
+                        } ${
+                          isPixel ? 'rounded-none border-2' : isAnime ? 'rounded-sm border-2' : 'rounded-sm border'
+                        }`}
+                        style={{
+                          backgroundColor: theme.board.pieceLightBg,
+                          borderColor: isAnime ? '#090d16' : theme.board.pieceLightBorder,
+                        }}
+                      />
+                    );
+                  })}
                 </div>
                 <span className="text-[9px] sm:text-[10px] font-bold text-amber-200/80">
                   {state.off.white}/15
@@ -1321,7 +1659,7 @@ export const TavlaGame: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
               <div className="flex items-center gap-1.5 sm:gap-2">
                 {displayedDice.map((d, idx) => (
                   <DieFace
-                    key={idx}
+                    key={`${rollNonce}-${idx}`}
                     value={d.value}
                     used={d.used}
                     rolling={isRolling}

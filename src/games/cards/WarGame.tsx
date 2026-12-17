@@ -428,7 +428,12 @@ export const WarGame: React.FC<CardGameComponentProps> = ({
                     0
                   </div>
                 )}
-                <span className="absolute -bottom-2 -right-2 px-1.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-[10px] font-bold text-rose-300">
+                <span
+                  key={state.lastWinner === oppIndex ? `opp-cnt-${state.round}` : 'opp-cnt'}
+                  className={`absolute -bottom-2 -right-2 px-1.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-[10px] font-bold text-rose-300 ${
+                    state.lastWinner === oppIndex ? 'animate-capture-pop' : ''
+                  }`}
+                >
                   {oppDeckCount}
                 </span>
               </div>
@@ -450,15 +455,26 @@ export const WarGame: React.FC<CardGameComponentProps> = ({
                     {state.warDownCounts[oppIndex] > 0 && (
                       <div className="flex -space-x-7 mr-1">
                         {Array.from({ length: state.warDownCounts[oppIndex] }).map((_, i) => (
-                          <PlayingCard key={i} faceDown small />
+                          <PlayingCard
+                            key={`${state.round}-opp-down-${i}`}
+                            faceDown
+                            small
+                            className="animate-card-from-top"
+                          />
                         ))}
                       </div>
                     )}
                     {oppCard ? (
-                      <PlayingCard
-                        card={oppCard}
-                        selected={state.lastWinner === oppIndex}
-                      />
+                      <div
+                        key={`${state.round}-opp-${oppCard.id}`}
+                        className="animate-card-from-top"
+                      >
+                        <PlayingCard
+                          card={oppCard}
+                          selected={state.lastWinner === oppIndex}
+                          className="animate-card-flip"
+                        />
+                      </div>
                     ) : (
                       <div className="w-14 h-20 sm:w-18 sm:h-26 md:w-20 md:h-28 rounded-xl border-2 border-dashed border-emerald-300/30 flex items-center justify-center text-xs text-emerald-100/50">
                         Rakip
@@ -483,10 +499,16 @@ export const WarGame: React.FC<CardGameComponentProps> = ({
                 <div className="flex flex-col items-center gap-1.5">
                   <div className="flex items-center gap-1">
                     {myCard ? (
-                      <PlayingCard
-                        card={myCard}
-                        selected={state.lastWinner === myIndex}
-                      />
+                      <div
+                        key={`${state.round}-my-${myCard.id}`}
+                        className="animate-card-from-bottom"
+                      >
+                        <PlayingCard
+                          card={myCard}
+                          selected={state.lastWinner === myIndex}
+                          className="animate-card-flip"
+                        />
+                      </div>
                     ) : (
                       <div className="w-14 h-20 sm:w-18 sm:h-26 md:w-20 md:h-28 rounded-xl border-2 border-dashed border-emerald-300/30 flex items-center justify-center text-xs text-emerald-100/50">
                         Sen
@@ -495,7 +517,12 @@ export const WarGame: React.FC<CardGameComponentProps> = ({
                     {state.warDownCounts[myIndex] > 0 && (
                       <div className="flex -space-x-7 ml-1">
                         {Array.from({ length: state.warDownCounts[myIndex] }).map((_, i) => (
-                          <PlayingCard key={i} faceDown small />
+                          <PlayingCard
+                            key={`${state.round}-my-down-${i}`}
+                            faceDown
+                            small
+                            className="animate-card-from-bottom"
+                          />
                         ))}
                       </div>
                     )}
@@ -504,7 +531,16 @@ export const WarGame: React.FC<CardGameComponentProps> = ({
                 </div>
               </div>
 
-              <div className="text-xs text-center text-emerald-100 bg-slate-950/50 px-3.5 py-1.5 rounded-full border border-white/10 max-w-md">
+              <div
+                key={
+                  state.lastWinner === 0 || state.lastWinner === 1
+                    ? `status-win-${state.round}`
+                    : 'status-idle'
+                }
+                className={`text-xs text-center text-emerald-100 bg-slate-950/50 px-3.5 py-1.5 rounded-full border border-white/10 max-w-md ${
+                  state.lastWinner === 0 || state.lastWinner === 1 ? 'animate-capture-pop' : ''
+                }`}
+              >
                 {state.statusText}
               </div>
             </div>
@@ -578,7 +614,12 @@ export const WarGame: React.FC<CardGameComponentProps> = ({
                     0
                   </div>
                 )}
-                <span className="pointer-events-none absolute -bottom-2 -right-2 px-1.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-[10px] font-bold text-emerald-300">
+                <span
+                  key={state.lastWinner === myIndex ? `my-cnt-${state.round}` : 'my-cnt'}
+                  className={`pointer-events-none absolute -bottom-2 -right-2 px-1.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-[10px] font-bold text-emerald-300 ${
+                    state.lastWinner === myIndex ? 'animate-capture-pop' : ''
+                  }`}
+                >
                   {myDeckCount}
                 </span>
               </div>

@@ -874,7 +874,7 @@ export const SolitaireGame: React.FC<SolitaireGameProps> = ({
                   return (
                     <div
                       key={card.id}
-                      className={i > 0 ? '-ml-7 sm:-ml-10 md:-ml-11' : ''}
+                      className={`${i > 0 ? '-ml-7 sm:-ml-10 md:-ml-11' : ''} transition-all duration-200 ease-out`}
                       onDoubleClick={
                         isTop
                           ? () => {
@@ -884,12 +884,13 @@ export const SolitaireGame: React.FC<SolitaireGameProps> = ({
                       }
                     >
                       <PlayingCard
+                        key={card.id}
                         card={card}
                         small
                         selected={isSelected}
                         disabled={!isTop}
                         onClick={isTop ? handleWasteClick : undefined}
-                        className="!w-11 !h-16 sm:!w-16 sm:!h-24 md:!w-20 md:!h-28"
+                        className="!w-11 !h-16 sm:!w-16 sm:!h-24 md:!w-20 md:!h-28 animate-card-flip"
                       />
                     </div>
                   );
@@ -909,11 +910,12 @@ export const SolitaireGame: React.FC<SolitaireGameProps> = ({
               <div key={suit} className="flex flex-col items-center">
                 {top ? (
                   <PlayingCard
+                    key={top.id}
                     card={top}
                     small
                     selected={isSelected}
                     onClick={() => handleFoundationClick(suit)}
-                    className="!w-full !h-16 sm:!h-24 md:!h-28"
+                    className="!w-full !h-16 sm:!h-24 md:!h-28 animate-card-deal"
                   />
                 ) : (
                   <button
@@ -945,12 +947,12 @@ export const SolitaireGame: React.FC<SolitaireGameProps> = ({
                 <button
                   type="button"
                   onClick={() => handleTableauEmptyClick(colIdx)}
-                  className="w-full h-16 sm:h-24 md:h-28 rounded-lg sm:rounded-xl border-2 border-dashed border-white/20 bg-black/15 hover:bg-black/25 flex items-center justify-center text-xs sm:text-base font-bold text-white/30 transition cursor-pointer"
+                  className="w-full h-16 sm:h-24 md:h-28 rounded-lg sm:rounded-xl border-2 border-dashed border-white/20 bg-black/15 hover:bg-black/25 flex items-center justify-center text-xs sm:text-base font-bold text-white/30 transition-all duration-200 ease-out cursor-pointer"
                 >
                   K
                 </button>
               ) : (
-                <div className="w-full flex flex-col">
+                <div className="w-full flex flex-col transition-all duration-200 ease-out">
                   {col.map((card, cardIdx) => {
                     const prevCard = cardIdx > 0 ? col[cardIdx - 1] : null;
                     const overlapClass =
@@ -970,7 +972,7 @@ export const SolitaireGame: React.FC<SolitaireGameProps> = ({
                     return (
                       <div
                         key={card.id}
-                        className={`${overlapClass} relative w-full`}
+                        className={`${overlapClass} relative w-full transition-all duration-200 ease-out`}
                         style={{ zIndex: cardIdx + 1 }}
                         onDoubleClick={
                           isTop && card.faceUp !== false
@@ -985,6 +987,7 @@ export const SolitaireGame: React.FC<SolitaireGameProps> = ({
                         }
                       >
                         <PlayingCard
+                          key={card.faceUp === false ? 'down' : 'up'}
                           card={card}
                           faceDown={card.faceUp === false}
                           small

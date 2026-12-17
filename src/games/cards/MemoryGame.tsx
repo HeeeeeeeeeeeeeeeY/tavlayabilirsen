@@ -508,14 +508,20 @@ export const MemoryGame: React.FC<CardGameComponentProps> = ({
                 (mode !== 'wifi' || state.turn === myIndex);
 
               return (
-                <div key={tile.uid} className="relative">
+                <div
+                  key={tile.uid}
+                  className={`relative ${tile.matched ? 'animate-capture-pop' : ''}`}
+                >
                   <PlayingCard
                     card={tile.card}
                     faceDown={!isFaceUp}
                     small
+                    animate={state.moves === 0 && state.flipped.length === 0}
                     disabled={!canClick}
                     onClick={() => handleTileClick(index)}
                     className={`!w-full !h-auto aspect-[5/7] ${
+                      isFaceUp ? 'animate-card-flip ' : ''
+                    }${
                       tile.matched
                         ? 'ring-2 ring-emerald-400/80 opacity-85'
                         : state.flipped.includes(index)
@@ -524,7 +530,7 @@ export const MemoryGame: React.FC<CardGameComponentProps> = ({
                     }`}
                   />
                   {tile.matched && (
-                    <span className="pointer-events-none absolute top-1 right-1 w-4 h-4 rounded-full bg-emerald-500 text-slate-950 flex items-center justify-center shadow">
+                    <span className="pointer-events-none absolute top-1 right-1 w-4 h-4 rounded-full bg-emerald-500 text-slate-950 flex items-center justify-center shadow animate-capture-pop">
                       <Sparkles className="w-2.5 h-2.5" />
                     </span>
                   )}

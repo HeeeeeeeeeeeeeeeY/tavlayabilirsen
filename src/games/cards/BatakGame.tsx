@@ -839,6 +839,10 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({
   const rightSeat = (mySeat + 1) % 4;
   const topSeat = (mySeat + 2) % 4;
   const leftSeat = (mySeat + 3) % 4;
+  const topTrickCard = trickCardByPlayer.get(topSeat);
+  const leftTrickCard = trickCardByPlayer.get(leftSeat);
+  const rightTrickCard = trickCardByPlayer.get(rightSeat);
+  const bottomTrickCard = trickCardByPlayer.get(bottomSeat);
 
   const renderClosedCardsIndicator = (count: number) => {
     const visible = Math.min(count, 4);
@@ -1028,11 +1032,13 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({
               <div />
               {/* Top slot */}
               <div className="flex items-center justify-center min-w-[46px] min-h-[66px]">
-                {trickCardByPlayer.get(topSeat) ? (
+                {topTrickCard ? (
                   <PlayingCard
-                    card={trickCardByPlayer.get(topSeat)}
+                    key={topTrickCard.id}
+                    card={topTrickCard}
                     small
                     selected={state.trickWinner === topSeat}
+                    className="animate-card-from-top"
                   />
                 ) : (
                   <div className="w-11 h-16 rounded-lg border border-dashed border-emerald-400/25" />
@@ -1042,11 +1048,13 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({
 
               {/* Left slot */}
               <div className="flex items-center justify-center min-w-[46px] min-h-[66px]">
-                {trickCardByPlayer.get(leftSeat) ? (
+                {leftTrickCard ? (
                   <PlayingCard
-                    card={trickCardByPlayer.get(leftSeat)}
+                    key={leftTrickCard.id}
+                    card={leftTrickCard}
                     small
                     selected={state.trickWinner === leftSeat}
+                    className="animate-card-from-left"
                   />
                 ) : (
                   <div className="w-11 h-16 rounded-lg border border-dashed border-emerald-400/25" />
@@ -1070,11 +1078,13 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({
 
               {/* Right slot */}
               <div className="flex items-center justify-center min-w-[46px] min-h-[66px]">
-                {trickCardByPlayer.get(rightSeat) ? (
+                {rightTrickCard ? (
                   <PlayingCard
-                    card={trickCardByPlayer.get(rightSeat)}
+                    key={rightTrickCard.id}
+                    card={rightTrickCard}
                     small
                     selected={state.trickWinner === rightSeat}
+                    className="animate-card-from-right"
                   />
                 ) : (
                   <div className="w-11 h-16 rounded-lg border border-dashed border-emerald-400/25" />
@@ -1084,11 +1094,13 @@ export const BatakGame: React.FC<CardGameComponentProps> = ({
               <div />
               {/* Bottom slot (mySeat) */}
               <div className="flex items-center justify-center min-w-[46px] min-h-[66px]">
-                {trickCardByPlayer.get(bottomSeat) ? (
+                {bottomTrickCard ? (
                   <PlayingCard
-                    card={trickCardByPlayer.get(bottomSeat)}
+                    key={bottomTrickCard.id}
+                    card={bottomTrickCard}
                     small
                     selected={state.trickWinner === bottomSeat}
+                    className="animate-card-from-bottom"
                   />
                 ) : (
                   <div className="w-11 h-16 rounded-lg border border-dashed border-emerald-400/25" />
