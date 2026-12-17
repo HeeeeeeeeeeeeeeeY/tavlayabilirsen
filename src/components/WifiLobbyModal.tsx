@@ -35,6 +35,7 @@ const GAME_LABELS: Record<string, string> = {
   chess: 'Satranç',
   sudoku: 'Sudoku Düello',
   cards: 'Kağıt Oyunları',
+  liarsbar: "Liar's Bar",
 };
 
 function getGameLabel(gameId: string): string {

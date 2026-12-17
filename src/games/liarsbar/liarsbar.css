@@ -1,0 +1,475 @@
+/* Liar's Bar — Underground Bar Atmosphere, Felt Texture & Character/Action Animations */
+
+/* ==========================================================================
+   1. Keyframes
+   ========================================================================== */
+
+@keyframes lb-idle-breath {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scaleY(1) rotate(-0.8deg);
+  }
+  50% {
+    transform: translate3d(0, -2.5px, 0) scaleY(1.018) rotate(1.1deg);
+  }
+}
+
+@keyframes lb-head-tilt {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  28% {
+    transform: translate3d(calc(var(--lb-tilt-dir, 1) * -2px), 1px, 0)
+      rotate(calc(var(--lb-tilt-dir, 1) * -7deg));
+  }
+  65% {
+    transform: translate3d(calc(var(--lb-tilt-dir, 1) * -1.5px), 1.5px, 0)
+      rotate(calc(var(--lb-tilt-dir, 1) * -5.5deg));
+  }
+  100% {
+    transform: translate3d(calc(var(--lb-tilt-dir, 1) * 1px), 0, 0)
+      rotate(calc(var(--lb-tilt-dir, 1) * 2.5deg));
+  }
+}
+
+@keyframes lb-sweat-drop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -2px, 0) scale(0.55);
+  }
+  18% {
+    opacity: 0.95;
+    transform: translate3d(0, 2px, 0) scale(1);
+  }
+  72% {
+    opacity: 0.85;
+    transform: translate3d(1px, 16px, 0) scale(0.95, 1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(1.5px, 26px, 0) scale(0.75, 1.25);
+  }
+}
+
+@keyframes lb-eye-twitch {
+  0%,
+  72%,
+  100% {
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+  74% {
+    transform: translate3d(-1px, 0.5px, 0) scaleY(0.28);
+  }
+  77% {
+    transform: translate3d(1px, -0.5px, 0) scaleY(1.06);
+  }
+  80% {
+    transform: translate3d(-0.5px, 0, 0) scaleY(0.36);
+  }
+  83% {
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+  91% {
+    transform: translate3d(1px, 0.5px, 0) scaleY(0.45);
+  }
+  94% {
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+}
+
+@keyframes lb-table-slam {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  18% {
+    transform: translate3d(0, -14px, 0) scale(1.05, 1.07);
+  }
+  42% {
+    transform: translate3d(0, 7px, 0) scale(1.08, 0.92);
+  }
+  62% {
+    transform: translate3d(0, -4px, 0) scale(0.98, 1.02);
+  }
+  80% {
+    transform: translate3d(0, 2px, 0) scale(1.01, 0.99);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes lb-screen-shake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  12% {
+    transform: translate3d(-9px, -6px, 0) rotate(-0.9deg);
+  }
+  24% {
+    transform: translate3d(10px, 5px, 0) rotate(0.9deg);
+  }
+  36% {
+    transform: translate3d(-8px, 6px, 0) rotate(-0.7deg);
+  }
+  48% {
+    transform: translate3d(7px, -5px, 0) rotate(0.6deg);
+  }
+  62% {
+    transform: translate3d(-5px, 3px, 0) rotate(-0.4deg);
+  }
+  76% {
+    transform: translate3d(4px, -2px, 0) rotate(0.25deg);
+  }
+  88% {
+    transform: translate3d(-2px, 1px, 0) rotate(-0.1deg);
+  }
+}
+
+@keyframes lb-muzzle-flash {
+  0% {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  14% {
+    opacity: 0.96;
+    transform: scale(1.04);
+  }
+  38% {
+    opacity: 0.68;
+    transform: scale(1.01);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes lb-cylinder-spin {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  15% {
+    transform: rotate(190deg) scale(1.04);
+  }
+  65% {
+    transform: rotate(980deg) scale(1.02);
+  }
+  88% {
+    transform: rotate(1092deg) scale(0.99);
+  }
+  100% {
+    transform: rotate(1080deg) scale(1);
+  }
+}
+
+@keyframes lb-card-throw {
+  0% {
+    opacity: 0;
+    transform: translate3d(var(--lb-throw-x, 0px), var(--lb-throw-y, 76px), 0)
+      rotate(calc(var(--lb-throw-rot, -28deg))) scale(1.22);
+  }
+  68% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) rotate(4deg) scale(0.97);
+  }
+  86% {
+    opacity: 1;
+    transform: translate3d(0, 1px, 0) rotate(calc(var(--lb-land-rot, -2deg) * 0.7)) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(var(--lb-land-rot, -2deg)) scale(1);
+  }
+}
+
+@keyframes lb-card-expose {
+  0% {
+    opacity: 0.85;
+    transform: perspective(700px) rotateY(180deg) scale(0.92);
+  }
+  45% {
+    opacity: 1;
+    transform: perspective(700px) rotateY(86deg) translateY(-10px) scale(1.09);
+  }
+  78% {
+    opacity: 1;
+    transform: perspective(700px) rotateY(-10deg) translateY(-2px) scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(700px) rotateY(0deg) translateY(0) scale(1);
+  }
+}
+
+@keyframes lb-smoke-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.72) rotate(-4deg);
+  }
+  20% {
+    opacity: 0.42;
+    transform: translate3d(-5px, -8px, 0) scale(0.95) rotate(2deg);
+  }
+  55% {
+    opacity: 0.28;
+    transform: translate3d(8px, -28px, 0) scale(1.24) rotate(-5deg);
+  }
+  85% {
+    opacity: 0.1;
+    transform: translate3d(-4px, -48px, 0) scale(1.48) rotate(4deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(4px, -62px, 0) scale(1.65) rotate(7deg);
+  }
+}
+
+@keyframes lb-neon-flicker {
+  0%,
+  18%,
+  22%,
+  52%,
+  56%,
+  79%,
+  83%,
+  100% {
+    opacity: 1;
+    filter: brightness(1) drop-shadow(0 0 8px rgba(255, 110, 64, 0.55));
+  }
+  19.5% {
+    opacity: 0.62;
+    filter: brightness(0.72) drop-shadow(0 0 3px rgba(255, 110, 64, 0.25));
+  }
+  20.5% {
+    opacity: 0.94;
+    filter: brightness(0.96);
+  }
+  53.5% {
+    opacity: 0.48;
+    filter: brightness(0.6) drop-shadow(0 0 2px rgba(255, 110, 64, 0.2));
+  }
+  54.5% {
+    opacity: 0.88;
+  }
+  80.5% {
+    opacity: 0.72;
+    filter: brightness(0.78);
+  }
+  81.5% {
+    opacity: 0.55;
+    filter: brightness(0.65);
+  }
+}
+
+@keyframes lb-eliminated-slump {
+  0% {
+    opacity: 1;
+    filter: grayscale(0) brightness(1);
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  32% {
+    opacity: 0.92;
+    filter: grayscale(0.35) brightness(0.76);
+    transform: translate3d(-4px, -3px, 0) rotate(-3deg) scale(0.98);
+  }
+  100% {
+    opacity: 0.58;
+    filter: grayscale(0.9) brightness(0.42) contrast(1.08);
+    transform: translate3d(0, 22px, 0) rotate(-11deg) scale(0.93);
+  }
+}
+
+@keyframes lb-speech-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.62);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* ==========================================================================
+   2. Animation Utility Classes
+   ========================================================================== */
+
+.lb-idle-breath {
+  transform-origin: 50% 88%;
+  animation: lb-idle-breath 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.lb-head-tilt {
+  transform-origin: 50% 82%;
+  animation: lb-head-tilt 2.2s cubic-bezier(0.34, 1.3, 0.64, 1) infinite alternate;
+  will-change: transform;
+}
+
+.lb-sweat-drop {
+  pointer-events: none;
+  transform-origin: 50% 0%;
+  animation: lb-sweat-drop 1.65s cubic-bezier(0.45, 0, 0.85, 0.65) infinite;
+  will-change: transform, opacity;
+}
+
+.lb-eye-twitch {
+  transform-origin: 50% 50%;
+  animation: lb-eye-twitch 2.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.lb-table-slam {
+  transform-origin: 50% 85%;
+  animation: lb-table-slam 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
+.lb-screen-shake {
+  animation: lb-screen-shake 0.46s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  will-change: transform;
+}
+
+.lb-muzzle-flash {
+  pointer-events: none;
+  background:
+    radial-gradient(
+      circle at 50% 48%,
+      rgba(255, 248, 196, 0.92) 0%,
+      rgba(255, 196, 54, 0.72) 22%,
+      rgba(220, 48, 32, 0.56) 52%,
+      rgba(120, 12, 12, 0.22) 78%,
+      rgba(0, 0, 0, 0) 100%
+    );
+  mix-blend-mode: screen;
+  animation: lb-muzzle-flash 0.34s ease-out forwards;
+  will-change: transform, opacity;
+}
+
+.lb-cylinder-spin {
+  transform-origin: 50% 50%;
+  animation: lb-cylinder-spin 0.95s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform;
+}
+
+.lb-card-throw {
+  transform-origin: 50% 50%;
+  animation: lb-card-throw 0.42s cubic-bezier(0.18, 0.89, 0.32, 1.15) both;
+  will-change: transform, opacity;
+}
+
+.lb-card-expose {
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  animation: lb-card-expose 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.lb-smoke-rise {
+  pointer-events: none;
+  transform-origin: 50% 80%;
+  animation: lb-smoke-rise 4.8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.lb-neon-flicker {
+  animation: lb-neon-flicker 5.4s linear infinite;
+  will-change: opacity, filter;
+}
+
+.lb-eliminated-slump {
+  transform-origin: 50% 90%;
+  animation: lb-eliminated-slump 0.75s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  will-change: transform, opacity, filter;
+}
+
+.lb-speech-pop {
+  transform-origin: 50% 100%;
+  animation: lb-speech-pop 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  will-change: transform, opacity;
+}
+
+/* ==========================================================================
+   3. Underground Bar Felt Texture & Vignette
+   ========================================================================== */
+
+.lb-bar-felt {
+  position: relative;
+  background-color: #16231d;
+  background-image:
+    /* Heavy underground bar corner vignette */
+    radial-gradient(
+      ellipse at 50% 48%,
+      rgba(0, 0, 0, 0) 34%,
+      rgba(12, 6, 8, 0.52) 74%,
+      rgba(5, 2, 4, 0.9) 100%
+    ),
+    /* Warm overhead lamp wear on center felt (emerald-burgundy blend) */
+    radial-gradient(
+      ellipse at 50% 44%,
+      rgba(44, 92, 71, 0.42) 0%,
+      rgba(68, 22, 32, 0.34) 48%,
+      rgba(22, 10, 14, 0.78) 100%
+    ),
+    /* Subtle aged felt weave crosshatch */
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 232, 195, 0.018) 0px,
+      rgba(255, 232, 195, 0.018) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(0, 0, 0, 0.09) 0px,
+      rgba(0, 0, 0, 0.09) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    /* Deep burgundy/emerald base tone */
+    linear-gradient(160deg, #1b3227 0%, #2b141a 52%, #140b0e 100%);
+  box-shadow:
+    inset 0 0 85px rgba(0, 0, 0, 0.82),
+    inset 0 2px 18px rgba(255, 195, 120, 0.06),
+    0 18px 46px rgba(0, 0, 0, 0.75);
+}
+
+/* ==========================================================================
+   4. Accessibility — Reduced Motion
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .lb-idle-breath,
+  .lb-head-tilt,
+  .lb-sweat-drop,
+  .lb-eye-twitch,
+  .lb-table-slam,
+  .lb-screen-shake,
+  .lb-muzzle-flash,
+  .lb-cylinder-spin,
+  .lb-card-throw,
+  .lb-card-expose,
+  .lb-smoke-rise,
+  .lb-neon-flicker,
+  .lb-eliminated-slump,
+  .lb-speech-pop {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+    will-change: auto;
+  }
+
+  .lb-muzzle-flash {
+    opacity: 0;
+  }
+
+  .lb-eliminated-slump {
+    opacity: 0.58;
+    filter: grayscale(0.9) brightness(0.42) contrast(1.08);
+    transform: translate3d(0, 22px, 0) rotate(-11deg) scale(0.93);
+  }
+}

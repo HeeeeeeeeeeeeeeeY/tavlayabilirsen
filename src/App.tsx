@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Crown,
   Dices,
+  Flame,
   Grid3X3,
   Home,
   LayoutGrid,
@@ -25,6 +26,7 @@ import { DamaGame } from './games/dama/DamaGame';
 import { ChessGame } from './games/chess/ChessGame';
 import { SudokuGame } from './games/sudoku/SudokuGame';
 import { CardsHub } from './games/cards/CardsHub';
+import { LiarsBarGame } from './games/liarsbar/LiarsBarGame';
 
 const PLAYER_NAME_STORAGE_KEY = 'tavla_wifi_player_name';
 
@@ -87,6 +89,12 @@ const LOBBY_GAMES: LobbyGameCard[] = [
     description: 'Pişti, Batak, Poker, Blackjack, Solitaire +3',
     tag: '8 Oyun • Online',
   },
+  {
+    id: 'liarsbar',
+    title: "Liar's Bar",
+    description: 'Yeraltı barı • Blöf & Rus ruleti',
+    tag: '2 Oyuncu + 2 AI • Online',
+  },
 ];
 
 const GAME_SHORT_LABELS: Record<GameId, string> = {
@@ -95,9 +103,10 @@ const GAME_SHORT_LABELS: Record<GameId, string> = {
   chess: 'Satranç',
   sudoku: 'Sudoku',
   cards: 'Kartlar',
+  liarsbar: "Liar's Bar",
 };
 
-const VALID_GAME_IDS: GameId[] = ['tavla', 'dama', 'chess', 'sudoku', 'cards'];
+const VALID_GAME_IDS: GameId[] = ['tavla', 'dama', 'chess', 'sudoku', 'cards', 'liarsbar'];
 
 function isValidGameId(value: string | null): value is GameId {
   return value !== null && (VALID_GAME_IDS as string[]).includes(value);
@@ -244,6 +253,51 @@ const GameMiniature: React.FC<{
           </g>
         </svg>
       );
+    case 'liarsbar':
+      return (
+        <svg viewBox="0 0 56 40" className="w-12 h-9" fill="none" aria-hidden="true">
+          <circle
+            cx="20"
+            cy="20"
+            r="11.5"
+            fill="rgba(15,23,42,0.85)"
+            stroke="rgba(255,255,255,0.72)"
+            strokeWidth="1.25"
+          />
+          <circle cx="20" cy="20" r="1.9" fill={highlight} />
+          <circle cx="20" cy="13.4" r="2.1" fill={accent} stroke={highlight} strokeWidth="0.9" />
+          <circle cx="25.7" cy="16.7" r="2.1" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.45)" strokeWidth="0.9" />
+          <circle cx="25.7" cy="23.3" r="2.1" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.45)" strokeWidth="0.9" />
+          <circle cx="20" cy="26.6" r="2.1" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.45)" strokeWidth="0.9" />
+          <circle cx="14.3" cy="23.3" r="2.1" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.45)" strokeWidth="0.9" />
+          <circle cx="14.3" cy="16.7" r="2.1" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.45)" strokeWidth="0.9" />
+          <g transform="rotate(-7 38 20)">
+            <rect
+              x="31.5"
+              y="9"
+              width="13"
+              height="20"
+              rx="2"
+              fill="rgba(255,255,255,0.06)"
+              stroke="rgba(255,255,255,0.42)"
+              strokeWidth="1.05"
+            />
+          </g>
+          <g transform="rotate(9 41.5 21)">
+            <rect
+              x="34.5"
+              y="9.5"
+              width="13.5"
+              height="21"
+              rx="2"
+              fill="rgba(15,23,42,0.88)"
+              stroke={highlight}
+              strokeWidth="1.2"
+            />
+            <path d="M41.25 16.5L43.5 20L41.25 23.5L39 20Z" fill={accent} />
+          </g>
+        </svg>
+      );
   }
 };
 
@@ -350,6 +404,8 @@ export default function App() {
         return <SudokuGame {...props} />;
       case 'cards':
         return <CardsHub {...props} />;
+      case 'liarsbar':
+        return <LiarsBarGame {...props} />;
       default:
         return null;
     }
@@ -630,7 +686,7 @@ export default function App() {
 
         {/* Mobile Bottom Navigation */}
         <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom theme-header border-t">
-          <div className="grid grid-cols-6 h-15 px-1">
+          <div className="grid grid-cols-7 h-15 px-1">
             <button
               type="button"
               onClick={() => setActiveGame(null)}
@@ -691,6 +747,16 @@ export default function App() {
             >
               <Spade className="w-4 h-4" />
               <span>Kartlar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveGame('liarsbar')}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+                activeGame === 'liarsbar' ? 'text-orange-400' : 'text-slate-400'
+              }`}
+            >
+              <Flame className="w-4 h-4" />
+              <span>Liar&apos;s</span>
             </button>
           </div>
         </nav>

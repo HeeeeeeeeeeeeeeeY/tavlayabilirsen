@@ -6,6 +6,7 @@ import {
   Layers,
   LucideIcon,
   Play,
+  Skull,
   Sparkles,
   Spade,
   Swords,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { GameProps } from '../../types';
 import { useTheme } from '../../theme/ThemeContext';
+import { LiarsBarGame } from '../liarsbar/LiarsBarGame';
 import { PistiGame } from './PistiGame';
 import { BatakGame } from './BatakGame';
 import { PisYediliGame } from './PisYediliGame';
@@ -23,6 +25,7 @@ import { PokerGame } from './PokerGame';
 import { SolitaireGame } from './SolitaireGame';
 
 type CardGameId =
+  | 'liarsbar'
   | 'pisti'
   | 'batak'
   | 'pisyedili'
@@ -47,6 +50,16 @@ interface CardGameMeta {
 }
 
 const CARD_GAMES: readonly CardGameMeta[] = [
+  {
+    id: 'liarsbar',
+    title: "Liar's Bar",
+    description: 'Tilki, Domuz, Kurt ve Tavşan ile blöf & Rus ruleti!',
+    category: 'casino',
+    players: '2 Oyuncu + 2 AI • Online',
+    wifi: true,
+    suitBadge: '★',
+    icon: Skull,
+  },
   {
     id: 'pisti',
     title: 'Pişti',
@@ -130,7 +143,7 @@ const CARD_GAMES: readonly CardGameMeta[] = [
 ];
 
 const CATEGORY_FILTERS: ReadonlyArray<{ id: CategoryFilterId; label: string }> = [
-  { id: 'all', label: 'Tümü (8)' },
+  { id: 'all', label: 'Tümü (9)' },
   { id: 'turkish', label: 'Türk Oyunları' },
   { id: 'casino', label: 'Casino & Klasik' },
 ];
@@ -147,6 +160,16 @@ export const CardsHub: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
 
   const handleBackToHub = () => setActiveCardGame(null);
 
+  if (activeCardGame === 'liarsbar') {
+    return (
+      <LiarsBarGame
+        mp={mp}
+        onBack={onBack}
+        onBackToHub={() => setActiveCardGame(null)}
+        onOpenWifi={onOpenWifi}
+      />
+    );
+  }
   if (activeCardGame === 'pisti') {
     return (
       <PistiGame mp={mp} onBackToHub={handleBackToHub} onOpenWifi={onOpenWifi} />
@@ -238,7 +261,7 @@ export const CardsHub: React.FC<GameProps> = ({ mp, onBack, onOpenWifi }) => {
               </span>
             </h1>
             <p className="text-xs text-white/65 mt-0.5">
-              8 iskambil oyunu • Tümü Online, WiFi ve AI destekli
+              9 iskambil oyunu • Tümü Online, WiFi ve AI destekli
             </p>
           </div>
         </div>

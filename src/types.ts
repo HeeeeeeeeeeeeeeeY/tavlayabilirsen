@@ -1,4 +1,4 @@
-export type GameId = 'tavla' | 'dama' | 'chess' | 'sudoku' | 'cards';
+export type GameId = 'tavla' | 'dama' | 'chess' | 'sudoku' | 'cards' | 'liarsbar';
 export type GameMode = 'ai' | 'local' | 'wifi';
 
 export interface NetMessage {
